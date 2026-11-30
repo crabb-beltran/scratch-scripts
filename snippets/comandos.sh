@@ -1,8 +1,11 @@
-# repo: <repo-data-models> · rama <rama-trabajo>-dev
-# Reemplazar antes de correrlo: <repo-data-models> · <rama-trabajo> · <sis>
-sed -n '28,48p' dbt_project.yml | sed -E "s/(:\s*).*/\1…/"
+# 1. Lectura sin prompt: si pide usuario/clave, falla en vez de quedarse esperando
+GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote origin -q && echo "READ OK"
 
-grep -cE '^(<<<<<<<|=======|>>>>>>>)' dbt_project.yml
-python -c "import yaml;yaml.safe_load(open('dbt_project.yml',encoding='utf-8'));print('yaml OK')"
-python ci/checks/run_checks.py --base origin/co-dev 2>&1 | grep -E '^\[|^\s+x' | cut -c1-120
-git add -A && git commit -qm "chore(modelos): integra <sis> en co-dev y retira la version anterior" && git push -qu origin HEAD
+# 2. Escritura sin enviar nada (valida permisos de push en el repo)
+GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git push --dry-run origin HEAD && echo "WRITE OK"
+
+# 3. Ver qué credencial entrega el helper (sin password en pantalla)
+printf "protocol=https\nhost=github.com\n\n" | git credential fill | grep -v '^password'
+
+# 4. Confirmar que quedó guardada en Windows Credential Manager
+cmdkey //list | grep -i github
