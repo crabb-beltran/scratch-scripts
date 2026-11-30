@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# flujo_ingesta.sh · Flujo completo de una ingesta DL 2.0 con el generador (artifacts + data-models).
+# Pasos: 1 ramas desde co-prd · 2 generador · 3 completar y regenerar · 4 copiar a la rama · 5 checks co-prd
+#        6 commit/push feature · 7 rama auxiliar -dev (merge + retiro de lo viejo + conflictos) · 8 checks co-dev y push
+#
+# Uso:  bash flujo_ingesta.sh <sis> <ticket> <sufijo-rama> [paso_inicial] [nombre_dl2]
+#   ej: bash flujo_ingesta.sh sistemax TICKET-123 ingesta-sistemax
+#       bash flujo_ingesta.sh sistemy TICKET-456 ingesta-sistemy 7 nombre-dl2
+#   <sis>          código de entrada del generador (out/<sis>/)
+#   [nombre_dl2]   nombre DL 2.0 del sistema si difiere del código (carpeta co/data_source/<nombre>)
+# Variables OBLIGATORIAS (los valores del cliente viven en tu entorno local, no en este archivo):
+#   SCRIPTS=<ruta>/scratch/scripts   REPOS=<ruta>/<carpeta-con-los-repos>
+#   DIR_ARTIFACTS=<carpeta del repo de artifacts>   DIR_MODELS=<carpeta del repo de modelos>   DBT_PROYECTO=<carpeta del proyecto dbt>
+# Variables opcionales:
+#   VIEJOS_ART="co/data_source/x/old ..."   VIEJOS_MOD="<proyecto-dbt>/models/std_x/old ..."   (rutas a retirar en la rama -dev)
+#
+# Cada paso pide confirmación antes de ejecutarse y se detiene si algo falla. Nunca hace force push.
+# No muestra valores de variables.yaml (solo nombres de llaves). Mandato: revisar la salida de cada paso antes de seguir.
+set -euo pipefail
+
+SIS=${1:?sistema (código del generador)}; TICKET=${2:?ticket, ej. TICKET-123}; SUF=${3:?sufijo de rama, ej. ingesta-sistemax}
+DESDE=${4:-1}; NOM=${5:-$SIS}
+SCRIPTS=${SCRIPTS:?definir SCRIPTS (ruta de scratch/scripts)}
+REPOS=${REPOS:?definir REPOS (carpeta que contiene los repos)}
+DBT=${DBT_PROYECTO:?definir DBT_PROYECTO (carpeta del proyecto dbt)}
+A=$REPOS/${DIR_ARTIFACTS:?definir DIR_ARTIFACTS}; M=$REPOS/${DIR_MODELS:?definir DIR_MODELS}
+RAMA=feature/DL2-$TICKET-$SUF; RAMA_DEV=$RAMA-dev
+OUT=$SCRIPTS/out/$SIS/out
+
+pausa() { echo; read -r -p ">> $1  [Enter = ejecutar · s = saltar · q = salir] " r; case "$r" in q) exit 0;; s) return 1;; *) return 0;; esac; }
+titulo() { echo; echo "================ PASO $1 · $2 ================"; }
+limpio() { [ -z "$(git -C "$1" status --porcelain)" ] || { echo "ERROR: $1 tiene cambios sin commit:"; git -C "$1" status -s | head; exit 1; }; }
+marcadores() { grep -rlE '^(<<<<<<<|=======|>>>>>>>)' "$@" 2>/dev/null || true; }
+checks() { (cd "$1" && python ci/checks/run_checks.py --base "origin/$2" 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140); }
+estado() { grep -E "^\| ${NOM}_" "$OUT/ESTADO.md" | cut -c1-260 || true; }
+
+# ---------------------------------------------------------------- 1. ramas desde co-prd
+paso1() {
+  titulo 1 "ramas $RAMA desde co-prd (artifacts y data-models)"
+  for R in "$A" "$M"; do limpio "$R"; done
+  pausa "crear/actualizar $RAMA en ambos repos" || return 0
+  for R in "$A" "$M"; do
+    git -C "$R" fetch -q --prune origin
+    if git -C "$R" show-ref -q --verify "refs/heads/$RAMA"; then git -C "$R" switch -q "$RAMA"
+    elif git -C "$R" show-ref -q --verify "refs/remotes/origin/$RAMA"; then git -C "$R" switch -q -c "$RAMA" "origin/$RAMA"
+    else git -C "$R" switch -q -c "$RAMA" origin/co-prd --no-track; fi
+    echo "$(basename "$R"): $(git -C "$R" status -sb | head -1)"
+  done
+}
+
+# ---------------------------------------------------------------- 2. generador
+paso2() {
+  titulo 2 "generador ($SIS)"
+  echo "sha generador: $(sha256sum "$SCRIPTS/gen_ingestas.py" | cut -c1-16)"
+  pausa "correr python gen_ingestas.py $SIS" || return 0
+  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | tail -6)
+  estado
+}
+
+# ---------------------------------------------------------------- 3. completar y regenerar hasta LISTO
+paso3() {
+  titulo 3 "completar pendientes y regenerar"
+  cat <<EOF
+Completar a mano (se conservan entre corridas):
+  - $SCRIPTS/out/$SIS/in/${SIS}_tablas.csv    ticket, estrategia, llaves (conexion/owner_db/usuario/password = llaves del sistema)
+  - $SCRIPTS/out/$SIS/in/${SIS}_columnas.csv  policy_tag, estado_gobierno = aprobado, descripcion
+  - $OUT/artifacts/co/variables.yaml          valores de las llaves ${NOM^^}_* (dev y prd)
+  - YAML de out/: consulta (expresiones AS y WHERE de DL 1.0) si aplica
+EOF
+  while pausa "regenerar y ver estado"; do
+    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | tail -3); estado
+    echo "llaves en los YAML:"; grep -hoE '\{[A-Z0-9_]+(CREDENTIALS|OWNER_DB|_HOST)\}|\{JDBC_[A-Z0-9_]+\}|csv.encoding' \
+      "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c
+  done
+}
+
+# ---------------------------------------------------------------- 4. copiar a la rama de trabajo
+paso4() {
+  titulo 4 "copiar out/ a $RAMA"
+  for R in "$A" "$M"; do [ "$(git -C "$R" branch --show-current)" = "$RAMA" ] || { echo "ERROR: $R no está en $RAMA"; exit 1; }; done
+  listos=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO" "$OUT/ESTADO.md" || true); total=$(grep -cE "^\| ${NOM}_" "$OUT/ESTADO.md" || true)
+  echo "tablas LISTO: $listos de $total"
+  if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
+    pausa "bash copiar_a_repos.sh (tablas + variables.yaml + dbt_project.yml + __sources.yml)" && bash "$OUT/copiar_a_repos.sh"
+  else
+    echo "No todas están LISTO: copia manual de ingestas y modelos (NO copia variables.yaml ni dbt_project.yml: editarlos a mano en la rama)."
+    pausa "copiar co/data_source/$NOM y modelos de out/" || return 0
+    mkdir -p "$A/co/data_source/$NOM" && cp -r "$OUT/artifacts/co/data_source/$NOM/." "$A/co/data_source/$NOM/"
+    [ -d "$OUT/models/$DBT" ] && cp -r "$OUT/models/$DBT/." "$M/$DBT/"
+    [ -f "$OUT/models/dbt_project.yml" ] && echo "AVISO: hay vars dbt nuevas en out/models/dbt_project.yml: llevarlas a mano"
+  fi
+  PC="co/data_source/$NOM/all_tables/${NOM}_all_tables.yaml"
+  if [ -f "$A/$PC" ] && ! grep -q "$PC" "$A/ci/checks/known_debt.txt"; then
+    pausa "registrar la prueba de conexión en known_debt.txt" && echo "file:$PC  # $TICKET prueba de conexion" >> "$A/ci/checks/known_debt.txt"
+  fi
+  for R in "$A" "$M"; do echo "== $(basename "$R")"; git -C "$R" status -s; done
+}
+
+# ---------------------------------------------------------------- 5. checks contra co-prd
+paso5() {
+  titulo 5 "checks contra co-prd"
+  pausa "run_checks.py --base origin/co-prd en ambos repos" || return 0
+  for R in "$A" "$M"; do echo "== $(basename "$R")"; checks "$R" co-prd; done
+  echo "Si hay líneas x: corregir antes del paso 6."
+}
+
+# ---------------------------------------------------------------- 6. commit y push de la feature
+paso6() {
+  titulo 6 "commit y push de $RAMA"
+  pausa "commit + push en artifacts" && { git -C "$A" add -A co ci/checks/known_debt.txt
+    git -C "$A" commit -qm "feat(ingesta): agrega ingesta $NOM generada" && git -C "$A" push -qu origin "$RAMA" && git -C "$A" log --oneline -1; }
+  pausa "commit + push en data-models" && { git -C "$M" add -A "$DBT" dbt_project.yml
+    git -C "$M" commit -qm "feat(modelos): agrega modelos std de $NOM generados" && git -C "$M" push -qu origin "$RAMA" && git -C "$M" log --oneline -1; }
+  echo "NO abrir PR de $RAMA a co-dev: la integración con co-dev va por $RAMA_DEV (paso 7). $RAMA es para el PR a co-prd."
+}
+
+# ---------------------------------------------------------------- 7. rama auxiliar -dev: merge + retiro + conflictos
+paso7() {
+  titulo 7 "rama auxiliar $RAMA_DEV desde co-dev"
+  for R in "$A" "$M"; do
+    limpio "$R"
+    pausa "$(basename "$R"): crear $RAMA_DEV, merge de $RAMA y retiro de lo viejo" || continue
+    git -C "$R" fetch -q origin
+    git -C "$R" switch -q -c "$RAMA_DEV" origin/co-dev --no-track 2>/dev/null || git -C "$R" switch -q "$RAMA_DEV"
+    git -C "$R" merge --no-ff --no-commit "origin/$RAMA" 2>&1 | grep -iE 'conflict|automatic|already' || true
+    VIEJOS=$([ "$R" = "$A" ] && echo "${VIEJOS_ART:-}" || echo "${VIEJOS_MOD:-}")
+    for v in $VIEJOS; do [ -e "$R/$v" ] && git -C "$R" rm -rq -- "$v" && echo "retirado: $v"; done
+    echo "en conflicto:"; git -C "$R" diff --name-only --diff-filter=U
+  done
+  cat <<EOF
+
+Resolver a mano en VS Code (Accept Both y depurar):
+  - co/variables.yaml: UN solo grupo # ${NOM^^} por bloque, valores de dev en co-dev
+  - dbt_project.yml / __sources.yml: vars y sources del sistema una sola vez
+  - known_debt.txt: conservar ambas líneas
+EOF
+}
+
+# ---------------------------------------------------------------- 8. verificación, checks co-dev y push
+paso8() {
+  titulo 8 "verificar conflictos, checks co-dev y push de $RAMA_DEV"
+  for R in "$A" "$M"; do
+    [ "$(git -C "$R" branch --show-current)" = "$RAMA_DEV" ] || { echo "$(basename "$R"): no está en $RAMA_DEV, se omite"; continue; }
+    echo "== $(basename "$R")"
+    m=$(cd "$R" && marcadores co ci dbt_project.yml "$DBT"); [ -z "$m" ] || { echo "ERROR: marcadores en: $m"; exit 1; }
+    for y in "$R/co/variables.yaml" "$R/dbt_project.yml"; do
+      [ -f "$y" ] && python -c "import yaml,sys;yaml.safe_load(open(sys.argv[1],encoding='utf-8'));print('yaml OK', sys.argv[1].rsplit('/',1)[-1])" "$y"
+    done
+    checks "$R" co-dev
+    pausa "commit + push de $RAMA_DEV en $(basename "$R")" || continue
+    git -C "$R" add -A && git -C "$R" commit -qm "chore(ingesta): integra $NOM en co-dev y retira la version anterior" \
+      && git -C "$R" push -qu origin "$RAMA_DEV" && git -C "$R" log --oneline -1
+  done
+  echo; echo "Siguiente: PR $RAMA_DEV -> co-dev (ambos repos), deploy y validación (landing, fechas, std)."
+  echo "Después: PR $RAMA -> co-prd (L-J antes de 2 p. m.) y limpieza de ramas tras el merge."
+}
+
+for n in 1 2 3 4 5 6 7 8; do [ "$n" -ge "$DESDE" ] && "paso$n"; done
