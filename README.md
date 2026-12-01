@@ -4,7 +4,7 @@ Utilidades sueltas de soporte para el día a día.
 
 | Script | Uso |
 |---|---|
-| `scripts/gen_ingestas.py` | Generador DL 2.0 (v6.8.6): por sistema origen genera YAML/JSON de ingesta, modelos std dbt, `variables.yaml` y vars de `dbt_project.yml` en `out/`. Solo lee los repos. Requiere `scripts/in/cliente.yaml` local (plantilla: `scripts/cliente.ejemplo.yaml`). |
+| `scripts/gen_ingestas.py` | Generador DL 2.0 (v6.8.7): por sistema origen genera YAML/JSON de ingesta, modelos std dbt, `variables.yaml` y vars de `dbt_project.yml` en `out/`. Solo lee los repos. Requiere `scripts/in/cliente.yaml` local (plantilla: `scripts/cliente.ejemplo.yaml`). |
 | `scripts/flujo_ingesta.sh` | Flujo completo de una ingesta DL 2.0 en 8 pasos con confirmación en cada uno (ramas desde `co-prd`, generador, completar/regenerar, copiar, checks, commit/push, rama auxiliar `-dev` con merge y retiro de lo viejo, checks `co-dev`). Nunca hace force push ni imprime valores de `variables.yaml`. Requiere `SCRIPTS`, `REPOS`, `DIR_ARTIFACTS`, `DIR_MODELS`, `DBT_PROYECTO` en el entorno. Uso: `bash flujo_ingesta.sh <sis> <ticket> <sufijo-rama> [paso] [nombre_dl2]`. |
 | `scripts/verificar_reorden.py` | Verifica que reordenar un YAML no quitó/cambió valores vs `git show <ref>:<ruta>`. Detecta llaves duplicadas. No imprime valores. Exit: 0 OK, 1 REVISAR, 2 no existe en ref. Requiere `pyyaml`. |
 | `scripts/agregar_faltantes.py` | Reinserta en `<file>` las llaves (líneas crudas) que existen en `<ref>` y faltan en el working copy, dentro del bloque `co-*` correcto, sin tocar líneas existentes. Valida antes de escribir (duplicadas, orden, EOL). `--dry-run`. Exit: 0 OK, 1 bloques solo en origen, 2 abortado. |

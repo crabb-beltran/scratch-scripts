@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.8.6", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
+VERSION, GEN, MARCA = "6.8.7", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -2241,7 +2241,8 @@ def paso_conexiones(a, maestra, envs):
                 val = valor_dl1(sub, c, formato_jdbc(envs, c["tec"])) if c else ""
                 if nombre_llave in bloque:
                     if c and not coincide_dl1(sub, c, bloque[nombre_llave]):
-                        notas.append(f"{nombre_llave} existe en {env} con otro valor: revisar")
+                        info.append(f"AVISO {nombre_llave} existe en {env} con otro valor que DL 1.0 (no bloquea: "
+                                    "la fuente DL 2.0 puede ser otra; confirmar)")   # v6.8.7 (G9)
                     continue
                 coment = (f"PENDIENTE valor {env}" if not val else
                           "secreto de DL 1.0 (se reutiliza)" if sub in ("usuario", "password")
@@ -3641,13 +3642,18 @@ def escribir_copia(a, maestra, out_root, resumen, prueba=None):
          'for r in "$ART" "$MOD"; do',
          '  b=$(git -C "$r" branch --show-current)',
          '  case "$b" in ' + "|".join(PROTEGIDAS) + '|"") echo "ERROR: $r está en la rama \'$b\': cambiar a la rama de trabajo"; exit 1;; esac',
-         '  echo "$r → $b"', "done"]
+         '  echo "$r → $b"', "done",
+         # v6.8.7: copia solo si cambia algo más que la línea de marca (fecha de generación) o el fin de línea
+         'n_cp=0; n_igual=0',
+         "cpx() { if [ -f \"$2\" ] && diff -q --strip-trailing-cr <(grep -Ev '^(#|--) " + MARCA + ": ' \"$1\") "
+         "<(grep -Ev '^(#|--) " + MARCA + ": ' \"$2\") >/dev/null; then n_igual=$((n_igual+1)); "
+         'else mkdir -p "$(dirname "$2")" && cp "$1" "$2" && n_cp=$((n_cp+1)); fi; }']
     if not listos:
         L += ['echo "Ninguna tabla LISTO: no se copia nada (ver ESTADO.md)"']
     def cp(x):
         sub, _, resto = x.partition("/")
         dst = f'"${{{"ART" if sub == "artifacts" else "MOD"}}}/{resto}"'
-        return [f'mkdir -p "$(dirname {dst})" && cp "{x}" {dst}']
+        return [f'cpx "{x}" {dst}']
     for x in arch:
         L += cp(x)
     if prueba_ok:                                  # la prueba de conexión no pisa un all_tables del repo que no sea una prueba generada
@@ -3657,7 +3663,7 @@ def escribir_copia(a, maestra, out_root, resumen, prueba=None):
               f'  case "$(head -n 1 "$pc")" in *{MARCA}*{PRUEBA_TAG}*) ;; *) pc_ok=0;; esac',
               'fi',
               'if [ "$pc_ok" = 1 ]; then',
-              f'  mkdir -p "$(dirname "$pc")" && cp "{ruta_pc}" "$pc"',
+              f'  cpx "{ruta_pc}" "$pc"',
               'else',
               f'  echo "AVISO: $pc ya existe en el repo y su primera línea no lleva {MARCA} + {PRUEBA_TAG}: no se pisa"',
               'fi']
@@ -3666,7 +3672,7 @@ def escribir_copia(a, maestra, out_root, resumen, prueba=None):
     if listos:
         L += [f'echo "Copiados {len(arch)} archivos de {len(listos)} tablas LISTO'
               + (' + 1 de prueba de conexión (si no hay una propia en el repo)' if prueba_ok else '')
-              + f' + {len(compartidos)} compartidos. '
+              + f' + {len(compartidos)} compartidos. Copiados con cambios: $n_cp · sin cambios reales (no se tocan): $n_igual. '
               'Revisar git diff (variables.yaml, dbt_project.yml y __sources.yml traen todo lo generado del sistema)."']
     f = out_root / "copiar_a_repos.sh"
     f.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")

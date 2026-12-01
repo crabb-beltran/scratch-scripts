@@ -85,8 +85,14 @@ paso4() {
   else
     echo "No todas están LISTO: copia manual de ingestas y modelos (NO copia variables.yaml ni dbt_project.yml: editarlos a mano en la rama)."
     pausa "copiar co/data_source/$NOM y modelos de out/" || return 0
-    mkdir -p "$A/co/data_source/$NOM" && cp -r "$OUT/artifacts/co/data_source/$NOM/." "$A/co/data_source/$NOM/"
-    [ -d "$OUT/models/$DBT" ] && cp -r "$OUT/models/$DBT/." "$M/$DBT/"
+    n_cp=0; n_igual=0      # copia solo archivos con cambios reales (ignora la marca dl2-gen con fecha y el fin de línea)
+    cpx() { if [ -f "$2" ] && diff -q --strip-trailing-cr <(grep -Ev '^(#|--) dl2-gen: ' "$1") <(grep -Ev '^(#|--) dl2-gen: ' "$2") >/dev/null
+            then n_igual=$((n_igual+1)); else mkdir -p "$(dirname "$2")" && cp "$1" "$2" && n_cp=$((n_cp+1)); fi; }
+    while IFS= read -r f; do cpx "$f" "$A/co/data_source/$NOM/${f#"$OUT/artifacts/co/data_source/$NOM/"}"; done \
+      < <(find "$OUT/artifacts/co/data_source/$NOM" -type f)
+    [ -d "$OUT/models/$DBT" ] && while IFS= read -r f; do cpx "$f" "$M/$DBT/${f#"$OUT/models/$DBT/"}"; done \
+      < <(find "$OUT/models/$DBT" -type f)
+    echo "copiados con cambios: $n_cp · sin cambios reales (no se tocan): $n_igual"
     [ -f "$OUT/models/dbt_project.yml" ] && echo "AVISO: hay vars dbt nuevas en out/models/dbt_project.yml: llevarlas a mano"
   fi
   PC="co/data_source/$NOM/all_tables/${NOM}_all_tables.yaml"
