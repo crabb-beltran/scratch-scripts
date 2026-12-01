@@ -1,6 +1,6 @@
 # repo: <repo-artifacts> · rama <rama-trabajo>
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <rama-trabajo> · <LLAVE> (nombre de una llave de variables.yaml cuyo origen quieres rastrear)
-cd "<ruta-repos>/<repo-artifacts>"
-git diff origin/co-prd -- co/variables.yaml | grep -E '^[+-]\s+[A-Z][A-Z0-9_]+:' | sed -E 's/^([+-])\s+([A-Z0-9_]+):.*/\1 \2/' | sort | uniq -c | sort -k2,3
-git log --oneline origin/co-prd..HEAD -- co/variables.yaml
-git log --oneline -S '<LLAVE>' origin/co-prd..HEAD -- co/variables.yaml
+# Reemplazar antes de correrlo: <repo-artifacts> · <rama-trabajo> · <PREFIJO> (prefijo de las llaves y del comentario de grupo a retirar de variables.yaml)
+grep -nE '^\s*(# *<PREFIJO>.*|<PREFIJO>_[A-Z_]+:.*)$' co/variables.yaml | sed -E 's/:\s.*/: …/'
+sed -i -E '/^\s*<PREFIJO>_[A-Z_]+:/d' co/variables.yaml
+git diff origin/co-prd -- co/variables.yaml | grep -cE '^\+\s+<PREFIJO>_'
+python ci/checks/run_checks.py --base origin/co-prd --checks keys,parity,dup,syntax 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140
