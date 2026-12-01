@@ -33,6 +33,19 @@ limpio() { [ -z "$(git -C "$1" status --porcelain)" ] || { echo "ERROR: $1 tiene
 marcadores() { grep -rlE '^(<<<<<<<|=======|>>>>>>>)' "$@" 2>/dev/null || true; }
 # run_checks.py sale con código != 0 si hay [FALLA]: no debe cortar el script (se informa y se sigue con el otro repo)
 checks() { (cd "$1" && python ci/checks/run_checks.py --base "origin/$2" 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140) || true; }
+# Revierte en el árbol de trabajo los archivos versionados cuyo único cambio es la línea de marca dl2-gen (fecha) o el fin de
+# línea: así no hay commits de archivos ya enviados que no cambiaron (aplica a artifacts y data-models).
+solo_marca() {
+  local R=$1 n=0 f
+  while IFS= read -r f; do
+    [ -f "$R/$f" ] || continue
+    if diff -q --strip-trailing-cr <(git -C "$R" show "HEAD:$f" | grep -Ev '^(#|--) dl2-gen: ') \
+                                    <(grep -Ev '^(#|--) dl2-gen: ' "$R/$f") >/dev/null; then
+      git -C "$R" checkout -q -- "$f"; n=$((n+1))
+    fi
+  done < <(git -C "$R" diff --name-only)
+  echo "$(basename "$R"): $n archivos con cambio solo de fecha/fin de línea revertidos"
+}
 # filas de la tabla principal de ESTADO.md (la de estrategia de carga repite los nombres de tabla)
 FILA_EST='\| (LISTO|BORRADOR|SIN FUENTE) \|'
 estado() { grep -E "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" | cut -c1-260 || true; }
@@ -112,6 +125,7 @@ paso4() {
   if [ -f "$A/$PC" ] && ! grep -q "$PC" "$A/ci/checks/known_debt.txt"; then
     pausa "registrar la prueba de conexión en known_debt.txt" && echo "file:$PC  # $TICKET prueba de conexion" >> "$A/ci/checks/known_debt.txt"
   fi
+  for R in "$A" "$M"; do solo_marca "$R"; done
   for R in "$A" "$M"; do echo "== $(basename "$R")"; git -C "$R" status -s; done
 }
 
@@ -126,6 +140,7 @@ paso5() {
 # ---------------------------------------------------------------- 6. commit y push de la feature
 paso6() {
   titulo 6 "commit y push de $RAMA"
+  for R in "$A" "$M"; do solo_marca "$R"; done
   pausa "commit + push en artifacts" && { git -C "$A" add -A co ci/checks/known_debt.txt
     git -C "$A" commit -qm "feat(ingesta): agrega ingesta $NOM generada" && git -C "$A" push -qu origin "$RAMA" && git -C "$A" log --oneline -1; }
   pausa "commit + push en data-models" && { git -C "$M" add -A "$DBT" dbt_project.yml
