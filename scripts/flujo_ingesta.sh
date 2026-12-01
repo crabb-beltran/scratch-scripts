@@ -31,7 +31,8 @@ pausa() { echo; read -r -p ">> $1  [Enter = ejecutar · s = saltar · q = salir]
 titulo() { echo; echo "================ PASO $1 · $2 ================"; }
 limpio() { [ -z "$(git -C "$1" status --porcelain)" ] || { echo "ERROR: $1 tiene cambios sin commit:"; git -C "$1" status -s | head; exit 1; }; }
 marcadores() { grep -rlE '^(<<<<<<<|=======|>>>>>>>)' "$@" 2>/dev/null || true; }
-checks() { (cd "$1" && python ci/checks/run_checks.py --base "origin/$2" 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140); }
+# run_checks.py sale con código != 0 si hay [FALLA]: no debe cortar el script (se informa y se sigue con el otro repo)
+checks() { (cd "$1" && python ci/checks/run_checks.py --base "origin/$2" 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140) || true; }
 # filas de la tabla principal de ESTADO.md (la de estrategia de carga repite los nombres de tabla)
 FILA_EST='\| (LISTO|BORRADOR|SIN FUENTE) \|'
 estado() { grep -E "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" | cut -c1-260 || true; }
