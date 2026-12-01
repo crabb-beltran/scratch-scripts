@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.8.7", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
+VERSION, GEN, MARCA = "6.8.9", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -1301,7 +1301,17 @@ def cmd_scan(a):
         sch = json_schema(a.artifacts, hit["json"]) if hit and hit["json"] else []
         nombres = [c["name"].upper() for c in sch] or [c.upper() for c in src1.get("cols", [])]
         ddl_t = ddl.get(row["tabla_fuente"].upper()) or ddl.get(base.upper()) or {}
+        if row["caso"] == "D" and ddl_t:                 # v6.8.8: no está en DL 1.0 ni DL 2.0 pero sí en el DDL de la fuente:
+            row["caso"] = "C"                            # tabla nueva desde la fuente (columnas, tipos y PK del DDL)
+            row["evidencia_v1"] = "solo DDL de la fuente (sin DL 1.0 ni DL 2.0)"
         origen = {c: ("dl2" if sch else "dl1") for c in nombres}
+        manuales = prev_cols.get(f"{sistema}_{tabla}") or {}
+        if not nombres and not ddl_t and manuales:       # v6.8.9: sin DL 1.0, DL 2.0 ni DDL: manda <sis>_columnas.csv
+            nombres = [c for c, _ in sorted(manuales.items(), key=lambda kv: int(kv[1].get("orden") or 0))]
+            origen = {c: (manuales[c].get("origen") or "manual") for c in nombres}
+            if row["caso"] == "D":
+                row["caso"] = "C"
+                row["evidencia_v1"] = "columnas definidas a mano en columnas.csv (sin DL 1.0, DL 2.0 ni DDL)"
         if ddl_t:                                   # todas las columnas de la fuente, en su orden; las nuevas marcadas
             nuevas = [c for c in ddl_t["orden"] if c not in origen]
             origen.update({c: NUEVA for c in nuevas})
