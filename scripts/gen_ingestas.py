@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.8.5", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
+VERSION, GEN, MARCA = "6.8.6", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -461,12 +461,23 @@ def checks_dominio(t, models):
             out.append(f"{k} '{v}' no sirve como label/dataset (minúsculas, números, _ o -, máx. 63): "
                        "usar el código operacional definido, sin traducir")
     d = t["dominio"]
-    if filled(d) and LABEL.fullmatch(d) and not (Path(models) / f"{DBT}/models" / f"std_{d}").is_dir():
+    if filled(d) and LABEL.fullmatch(d) and not dominio_declarado(models, d):
         out.append(f"dominio '{d}' sin carpeta std_{d} en data-models: confirmar el dominio "
                    "(uno nuevo requiere dataset, __sources.yml y models: en dbt_project.yml)")
     return out
 
 TAXO = {}
+
+def dominio_declarado(models, dom):
+    """v6.8.6: el dominio existe si tiene carpeta std_<dom> o está declarado en `models:` de dbt_project.yml (la carpeta la
+    crea la copia del generador; el dataset lo crea dbt con +schema)."""
+    if (Path(models) / f"{DBT}/models" / f"std_{dom}").is_dir():
+        return True
+    f = Path(models) / "dbt_project.yml"
+    try:
+        return bool(re.search(rf"^\s+std_{re.escape(dom)}\s*:", f.read_text(encoding="utf-8", errors="replace"), re.M))
+    except OSError:
+        return False
 
 def load_taxonomia():
     """Taxonomía oficial de datasets del cliente: catalogos/dominios_operacionales.csv."""
@@ -500,7 +511,7 @@ def resolver_dominio(t, models):
             t["subdominio"] = sub["subdomain_sharing_dataset"]
         elif filled(s_in):
             out.append(f"subdominio '{s_in}' no pertenece al dominio {doms[0]['domain']} en la taxonomía oficial")
-        if not (Path(models) / f"{DBT}/models" / f"std_{t['dominio']}").is_dir():
+        if not dominio_declarado(models, t['dominio']):
             out.append(f"std_{t['dominio']} (oficial) sin carpeta en data-models: dominio nuevo, requiere dataset, "
                        "__sources.yml y models: en dbt_project.yml (coordinar con TL)")
     return out
