@@ -1,11 +1,16 @@
-# 1. Lectura sin prompt: si pide usuario/clave, falla en vez de quedarse esperando
-GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote origin -q && echo "READ OK"
-
-# 2. Escritura sin enviar nada (valida permisos de push en el repo)
-GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git push --dry-run origin HEAD && echo "WRITE OK"
-
-# 3. Ver qué credencial entrega el helper (sin password en pantalla)
-printf "protocol=https\nhost=github.com\n\n" | git credential fill | grep -v '^password'
-
-# 4. Confirmar que quedó guardada en Windows Credential Manager
-cmdkey //list | grep -i github
+# carpeta: <ruta-scratch>/scripts
+# Reemplazar antes de correr: <ruta-scratch> · <sis>
+cd "<ruta-scratch>/scripts"
+cp out/<sis>/in/<sis>_ddl.csv out/<sis>/in/<sis>_ddl.csv.bak
+python - <<'EOF'
+from pathlib import Path
+p = Path('out/<sis>/in/<sis>_ddl.csv')
+t = p.read_text(encoding='utf-8-sig')
+def fix(s):
+    try: return s.encode('cp1252').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError): return s
+n = sum(1 for l in t.splitlines() if 'Ã' in l)
+p.write_text('\n'.join(fix(l) if 'Ã' in l else l for l in t.splitlines()) + '\n', encoding='utf-8')
+print(n, 'líneas reparadas; quedan con Ã:', sum('Ã' in l for l in p.read_text(encoding='utf-8').splitlines()))
+EOF
+grep -c 'Ã' out/<sis>/in/<sis>_columnas.csv
