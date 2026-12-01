@@ -32,7 +32,11 @@ titulo() { echo; echo "================ PASO $1 · $2 ================"; }
 limpio() { [ -z "$(git -C "$1" status --porcelain)" ] || { echo "ERROR: $1 tiene cambios sin commit:"; git -C "$1" status -s | head; exit 1; }; }
 marcadores() { grep -rlE '^(<<<<<<<|=======|>>>>>>>)' "$@" 2>/dev/null || true; }
 checks() { (cd "$1" && python ci/checks/run_checks.py --base "origin/$2" 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140); }
-estado() { grep -E "^\| ${NOM}_" "$OUT/ESTADO.md" | cut -c1-260 || true; }
+# filas de la tabla principal de ESTADO.md (la de estrategia de carga repite los nombres de tabla)
+FILA_EST='\| (LISTO|BORRADOR|SIN FUENTE) \|'
+estado() { grep -E "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" | cut -c1-260 || true; }
+contar() { listos=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO \|" "$OUT/ESTADO.md" || true)
+           total=$(grep -cE "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" || true); }
 
 # ---------------------------------------------------------------- 1. ramas desde co-prd
 paso1() {
@@ -67,10 +71,18 @@ Completar a mano (se conservan entre corridas):
   - $OUT/artifacts/co/variables.yaml          valores de las llaves ${NOM^^}_* (dev y prd)
   - YAML de out/: consulta (expresiones AS y WHERE de DL 1.0) si aplica
 EOF
-  while pausa "regenerar y ver estado"; do
+  while :; do
+    echo; read -r -p ">> [Enter = regenerar y ver estado · c = continuar al paso 4 · q = salir] " r
+    case "$r" in q) exit 0;; c) return 0;; esac
     (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | tail -3); estado
     echo "llaves en los YAML:"; grep -hoE '\{[A-Z0-9_]+(CREDENTIALS|OWNER_DB|_HOST)\}|\{JDBC_[A-Z0-9_]+\}|csv.encoding' \
-      "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c
+      "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c || true
+    contar
+    if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
+      echo; read -r -p ">> Todas LISTO ($listos de $total). ¿Continuar al paso 4? [Enter = sí · n = seguir regenerando · q = salir] " r
+      case "$r" in q) exit 0;; n) continue;; *) return 0;; esac
+    fi
+    echo "LISTO $listos de $total: completar los pendientes de ESTADO.md y regenerar"
   done
 }
 
@@ -78,7 +90,7 @@ EOF
 paso4() {
   titulo 4 "copiar out/ a $RAMA"
   for R in "$A" "$M"; do [ "$(git -C "$R" branch --show-current)" = "$RAMA" ] || { echo "ERROR: $R no está en $RAMA"; exit 1; }; done
-  listos=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO" "$OUT/ESTADO.md" || true); total=$(grep -cE "^\| ${NOM}_" "$OUT/ESTADO.md" || true)
+  contar
   echo "tablas LISTO: $listos de $total"
   if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
     pausa "bash copiar_a_repos.sh (tablas + variables.yaml + dbt_project.yml + __sources.yml)" && bash "$OUT/copiar_a_repos.sh"
