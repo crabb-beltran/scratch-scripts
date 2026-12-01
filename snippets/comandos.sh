@@ -1,16 +1,15 @@
 # carpeta: <ruta-scratch>/scripts
 # Reemplazar antes de correr: <ruta-scratch> · <sis>
 cd "<ruta-scratch>/scripts"
-cp out/<sis>/in/<sis>_ddl.csv out/<sis>/in/<sis>_ddl.csv.bak
 python - <<'EOF'
-from pathlib import Path
-p = Path('out/<sis>/in/<sis>_ddl.csv')
-t = p.read_text(encoding='utf-8-sig')
-def fix(s):
-    try: return s.encode('cp1252').decode('utf-8')
-    except (UnicodeEncodeError, UnicodeDecodeError): return s
-n = sum(1 for l in t.splitlines() if 'Ã' in l)
-p.write_text('\n'.join(fix(l) if 'Ã' in l else l for l in t.splitlines()) + '\n', encoding='utf-8')
-print(n, 'líneas reparadas; quedan con Ã:', sum('Ã' in l for l in p.read_text(encoding='utf-8').splitlines()))
+import csv, collections
+d = 'out/<sis>/in/'
+pk = collections.defaultdict(list)
+for r in csv.DictReader(open(d+'<sis>_ddl.csv', encoding='utf-8-sig'), delimiter=';'):
+    r = {k.strip().lower(): (v or '').strip() for k, v in r.items()}
+    if r['pk_position'].isdigit(): pk[r['table_name'].upper()].append((int(r['pk_position']), r['column_name'].upper()))
+for r in csv.DictReader(open(d+'<sis>_tablas.csv', encoding='utf-8-sig'), delimiter=';'):
+    ddl = '|'.join(c for _, c in sorted(pk.get(r['tabla_fuente'].upper(), [])))
+    ok = 'OK' if ddl and ddl.upper() == r['llave_unica'].upper() else ('SIN PK EN DDL' if not ddl else 'DISTINTA')
+    print(f"{ok:14} {r['tabla']:42} ddl={ddl or '-':28} csv={r['llave_unica']}")
 EOF
-grep -c 'Ã' out/<sis>/in/<sis>_columnas.csv
