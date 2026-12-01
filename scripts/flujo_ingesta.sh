@@ -141,10 +141,19 @@ paso5() {
 paso6() {
   titulo 6 "commit y push de $RAMA"
   for R in "$A" "$M"; do solo_marca "$R"; done
-  pausa "commit + push en artifacts" && { git -C "$A" add -A co ci/checks/known_debt.txt
-    git -C "$A" commit -qm "feat(ingesta): agrega ingesta $NOM generada" && git -C "$A" push -qu origin "$RAMA" && git -C "$A" log --oneline -1; }
-  pausa "commit + push en data-models" && { git -C "$M" add -A "$DBT" dbt_project.yml
-    git -C "$M" commit -qm "feat(modelos): agrega modelos std de $NOM generados" && git -C "$M" push -qu origin "$RAMA" && git -C "$M" log --oneline -1; }
+  # Convención gitflow §7: <tipo>(<alcance>): <LLAVE-JIRA> <descripción en infinitivo>. feat solo en el primer envío del
+  # cambio: si la rama (local o remota) ya tiene un commit feat sobre co-prd, lo siguiente es fix (corrección/ajuste).
+  tipo() { if git -C "$1" log --format=%s origin/co-prd..HEAD 2>/dev/null | grep -qE '^feat(\(|:)'; then echo fix; else echo feat; fi; }
+  alc_mod() { local d; d=$(git -C "$M" status --porcelain -- "$DBT/models" | sed -nE 's#.*models/(std_[^/]+)/.*#\1#p' | sort -u)
+              [ "$(echo "$d" | grep -c .)" = 1 ] && echo "$d" || echo models; }
+  tA=$(tipo "$A"); tM=$(tipo "$M")
+  MSG_A="$tA(data_source): $TICKET $([ "$tA" = feat ] && echo agregar || echo ajustar) ingesta $NOM"
+  MSG_M="$tM($(alc_mod)): $TICKET $([ "$tM" = feat ] && echo agregar || echo ajustar) modelos std de $NOM"
+  msg() { echo "mensaje propuesto: $1"; read -r -p ">> Enter = usarlo · o escribe otro mensaje: " r; MSG=${r:-$1}; }
+  pausa "commit + push en artifacts" && { git -C "$A" add -A co ci/checks/known_debt.txt; msg "$MSG_A"
+    git -C "$A" commit -qm "$MSG" && git -C "$A" push -qu origin "$RAMA" && git -C "$A" log --oneline -1; }
+  pausa "commit + push en data-models" && { git -C "$M" add -A "$DBT" dbt_project.yml; msg "$MSG_M"
+    git -C "$M" commit -qm "$MSG" && git -C "$M" push -qu origin "$RAMA" && git -C "$M" log --oneline -1; }
   echo "NO abrir PR de $RAMA a co-dev: la integración con co-dev va por $RAMA_DEV (paso 7). $RAMA es para el PR a co-prd."
 }
 
@@ -182,7 +191,9 @@ paso8() {
     done
     checks "$R" co-dev
     pausa "commit + push de $RAMA_DEV en $(basename "$R")" || continue
-    git -C "$R" add -A && git -C "$R" commit -qm "chore(ingesta): integra $NOM en co-dev y retira la version anterior" \
+    D="chore($([ "$R" = "$A" ] && echo data_source || echo models)): $TICKET integrar $NOM en co-dev"   # §2: chore = sincronización
+    echo "mensaje propuesto: $D"; read -r -p ">> Enter = usarlo · o escribe otro mensaje: " r
+    git -C "$R" add -A && git -C "$R" commit -qm "${r:-$D}" \
       && git -C "$R" push -qu origin "$RAMA_DEV" && git -C "$R" log --oneline -1
   done
   echo; echo "Siguiente: PR $RAMA_DEV -> co-dev (ambos repos), deploy y validación (landing, fechas, std)."
