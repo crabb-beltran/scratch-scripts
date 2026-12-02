@@ -31,3 +31,7 @@ git show origin/co-dev:dbt_project.yml > /tmp/ref.yml && python ../../scratch/sc
 ## Snippets
 
 - `snippets/comandos.sh`: último bloque de comandos de apoyo (se reemplaza completo en cada actualización; el historial queda en git).
+
+## Queries
+
+- `queries/oracle_estadisticas_tablas.sql`: estadísticas de tablas de dos esquemas Oracle (`all_tables`): filas, bloques, tamaño aproximado y días sin analizar. Reemplazar los marcadores `{SISTEMA_*_OWNER_DB}` por los esquemas reales.
