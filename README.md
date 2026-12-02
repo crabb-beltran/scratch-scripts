@@ -11,6 +11,7 @@ Utilidades sueltas de soporte para el día a día.
 | `scripts/agregar_faltantes_yaml.py` | Variante genérica de `agregar_faltantes.py` para `dbt_project.yml` (`vars`, `models:`): reinserta bloques completos (hijos + comentarios encima) que están en `<ref>` y faltan (p. ej. tras merge `--theirs`), después de su hermana anterior. Omite llaves movidas a propósito dentro de la misma sección raíz. Conserva CRLF/LF. `--dry-run`. Exit: 0 OK, 2 abortado. |
 | `scripts/comparar_vars_dbt.py` | Compara `vars` de `dbt_project.yml` vs `<ref>` por **valor efectivo** por ambiente (`vars.ambientes.<env>[K]` → `vars[K]` → FALTA). Valida mover claves entre `vars` comunes y `ambientes`. Exit: 0 OK, 1 REVISAR (CAMBIA/QUITADA), 2 error. |
 | `scripts/llevar_vars_dbt.py` | Lleva a `dbt_project.yml` solo las vars indicadas, con ubicación (comunes / `ambientes.dev|prd`) y valores de otra versión (p. ej. `co-dev`). Escribe a un archivo de salida, no toca el objetivo. Valida que el resto de vars no cambie. Respeta CRLF/LF. Exit: 0 OK, 1 REVISAR. |
+| `scripts/comparar_ingestas.py` | Compara la **estructura** de dos YAML de ingesta (uno que funciona vs uno generado), de una rama (`<ref>:<ruta>`) o del archivo de trabajo (`WT:<ruta>`): rutas solo en uno, valores distintos y estilo de texto (EOL, comillas, listas sin indentar). No imprime valores literales, solo su longitud, salvo referencias `{LLAVE}` y campos de formato. |
 
 ```bash
 # desde la raíz del repo a verificar

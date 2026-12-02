@@ -1,12 +1,13 @@
-# repo: <repo-artifacts> · rama <rama-trabajo>
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <PREFIJO> (prefijo de las llaves a quitar) · <rama-origen-fix> (rama de otro equipo que tiene el fix de CI) · <palabra-commit> (palabra del mensaje del commit a traer)
+# repo: <repo-artifacts> (solo lectura)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <ruta-scratch> · <rama-companero> · <sis-1> (sistema a comparar a mano vs generado) · <carpeta-1> (carpeta de tablas del compañero) · <sis-ok-jdbc> · <sis-gen-jdbc> · <sis-ok-cipher> · <sis-gen-cipher>
 cd "<ruta-repos>/<repo-artifacts>"
 git fetch -q origin
-# 1) <PREFIJO> fuera de la rama que va a co-prd
-sed -i -E '/^\s*<PREFIJO>_[A-Z_]+:/d' co/variables.yaml
-git diff origin/co-prd -- co/variables.yaml | grep -cE '^\+\s+<PREFIJO>_'
-# 2) fix(ci) traído desde otra rama
-C=$(git log --format=%h -1 --grep='<palabra-commit>' origin/<rama-origen-fix> -- ci/checks/)
-git log --oneline -1 $C
-git stash -q && git cherry-pick $C && git stash pop -q
-python ci/checks/run_checks.py --base origin/co-prd --checks keys,parity,hardcoded,render 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140
+P=<ruta-scratch>/scripts/comparar_ingestas.py   # copiarlo ahí desde Descargas
+primero() { git ls-tree -r --name-only $1 -- co/data_source/$2/ | grep -v all_tables | grep '\.yaml$' | head -1; }
+SIS1_OK=$(git ls-tree -r --name-only origin/<rama-companero> -- co/data_source/<sis-1>/<carpeta-1>/ | grep -v _base | grep '\.yaml$' | head -1)
+echo "### 1 JDBC: a mano vs generado"
+python $P origin/<rama-companero>:$SIS1_OK origin/co-dev:$(primero origin/co-dev <sis-1>)
+echo "### 2 JDBC: el que funciona vs generado"
+python $P origin/co-dev:$(primero origin/co-dev <sis-ok-jdbc>) origin/co-dev:$(primero origin/co-dev <sis-gen-jdbc>)
+echo "### 3 CIPHER: el que funciona vs generado"
+python $P origin/co-dev:$(primero origin/co-dev <sis-ok-cipher>) origin/co-dev:$(primero origin/co-dev <sis-gen-cipher>)
