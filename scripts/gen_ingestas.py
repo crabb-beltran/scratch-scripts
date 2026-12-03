@@ -34,7 +34,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.8.9", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
+VERSION, GEN, MARCA = "6.9", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -1929,7 +1929,9 @@ def render_table(t, cols, a, out, ctx, rep, usos):
         "source.team_to_report": TEAM_REPORT, "source.available_schedule": t["available_time"],
         "source.retention": t["permanence"], "source.owner": t["owner"], "source.business_unit": BU,
         "gcp.composer.extraction.scheduling": t["scheduling"], "gcp.composer.email_on_failure": ref(EMAIL_KEY),
-        "gcp.gcs.ln.regex": f".*{name}.*\\.{'avro' if cipher else 'csv'}$",
+        # cipher: una corrida por extracción, disparada por el _SUCCESS de la carpeta <fecha>_co_<name>_<fecha>/ (patrón SAT);
+        # sin cuantificadores {n}: el deployer aplica str.format al YAML y los toma como índices. La fecha anclada evita que <tabla> capture <tabla>_c / <tabla>_cu. JDBC: un CSV por extracción.
+        "gcp.gcs.ln.regex": (f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/.*_SUCCESS$" if cipher else f".*{name}.*\\.csv$"),
         "gcp.bigquery.raw.raw_table": t["raw_table"],
         "gcp.bigquery.trf_steps": pasos,
         "gcp.start_extraction_topic_id": ref(TOPICO[cipher][0]),
