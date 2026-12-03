@@ -1,7 +1,7 @@
 # repo: <repo-data-models> (solo lectura; correr dentro del repo, después de un fetch)
-# Reemplazar antes de correrlo: <dbt-proyecto> · <dominio> · <carpeta-modelo> · <modelo-1> · <modelo-2> (rutas de los .sql a inspeccionar en co-dev)
-for f in <dbt-proyecto>/models/std_<dominio>/<carpeta-modelo>/<modelo-1>.sql \
-         <dbt-proyecto>/models/std_<dominio>/<carpeta-modelo>/<modelo-2>.sql; do
-  echo "== $f"
-  git show "origin/co-dev:$f" | grep -n -iE 'information_date|execution_dttm|extraction|materialized|incremental_strategy|var\('
-done
+# Reemplazar antes de correrlo: <prefijo> (prefijo de los modelos del sistema, p. ej. el código del sistema)
+git ls-tree -r --name-only origin/co-dev | grep -iE '/<prefijo>_[^/]*\.sql$' | while read f; do
+  s=$(git show "origin/co-dev:$f")
+  n=0; for c in information_date extraction_date execution_dttm 'AS source'; do echo "$s" | grep -qi "$c" && n=$((n+1)); done
+  printf '%s %s\n' "$n/4" "$(basename "$f")"
+done | sort
