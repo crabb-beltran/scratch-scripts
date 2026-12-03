@@ -1,12 +1,9 @@
-# repo: <repo-artifacts> · rama nueva desde co-dev (cambio exclusivo de dev, gitflow §6)
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <rama-fix> · <sis> · <tabla> (carpeta de la ingesta a ajustar)
-cd "<ruta-repos>/<repo-artifacts>"
-git fetch -q origin && git switch -q -c <rama-fix> origin/co-dev --no-track
-F=$(git ls-files co/data_source/<sis> | grep '<tabla>/.*\.yaml$' | head -1); echo $F
-python - "$F" <<'EOF'
-import sys, re
-p = sys.argv[1]; t = open(p, encoding='utf-8').read()
-n = re.sub(r"\n[ \t]*- key: '?csv\.encoding'?\n[ \t]*value: [^\n]*", "", t)
-print('líneas quitadas:', t.count('\n') - n.count('\n')); open(p, 'w', encoding='utf-8', newline='\n').write(n)
-EOF
-git diff --stat
+# repo: <repo-data-models> (solo lectura)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-data-models> · <modelo-1> <modelo-2> (nombres de los modelos .sql a inspeccionar en co-dev)
+cd "<ruta-repos>/<repo-data-models>"
+git fetch -q origin
+for m in <modelo-1> <modelo-2>; do
+  f=$(git ls-tree -r --name-only origin/co-dev | grep -E "/$m\.sql$")
+  echo "== $f"
+  git show "origin/co-dev:$f" | grep -n -iE 'extraction_date|ref\(|source\(|from|with |qualify|partition by|unique_key|on_schema_change|is_incremental'
+done
