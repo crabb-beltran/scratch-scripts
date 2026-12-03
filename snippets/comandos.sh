@@ -1,6 +1,6 @@
-# desde: <ruta-scratch>/scripts
-# Reemplazar antes de correrlo: <ruta-scratch> · <ruta-repos> · <repo-data-models> · <dbt-proyecto> · <dominio> · <sis> · <texto> (texto a buscar en out/<sis>/)
-cd "<ruta-scratch>/scripts"
-M="<ruta-repos>/<repo-data-models>"
-cp "$M/<dbt-proyecto>/models/std_<dominio>/__sources.yml" out/<sis>/out/models/<dbt-proyecto>/models/std_<dominio>/__sources.yml
-grep -rn '<texto>' out/<sis>/ ; echo "<texto>: $?"
+# repo: <repo-artifacts> (solo lectura)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts>
+cd "<ruta-repos>/<repo-artifacts>"
+git fetch -q origin
+git diff --stat origin/co-dev -- co/variables.yaml
+git diff origin/co-dev -- co/variables.yaml | grep -E '^[-+]' | grep -vE '^(\+\+\+|---)' | sed -E 's/:.*/: …/'
