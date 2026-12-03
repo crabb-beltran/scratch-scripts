@@ -1,7 +1,8 @@
-# repo: <repo-data-models> (solo lectura; correr dentro del repo, después de un fetch)
-# Reemplazar antes de correrlo: <prefijo> (prefijo de los modelos del sistema, p. ej. el código del sistema)
-git ls-tree -r --name-only origin/co-dev | grep -iE '/<prefijo>_[^/]*\.sql$' | while read f; do
-  s=$(git show "origin/co-dev:$f")
-  n=0; for c in information_date extraction_date execution_dttm 'AS source'; do echo "$s" | grep -qi "$c" && n=$((n+1)); done
-  printf '%s %s\n' "$n/4" "$(basename "$f")"
-done | sort
+# repo: <repo-artifacts> (solo lectura)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <sis> (carpeta del sistema en data_source)
+cd "<ruta-repos>/<repo-artifacts>"
+git ls-tree -r --name-only origin/co-dev -- co/data_source/<sis> | grep -E '\.ya?ml$' | while read f; do
+  printf '%-45s ' "$(basename "$f")"
+  git show "origin/co-dev:$f" | grep -E '^\s*(regex|scheduling|max_active_runs):' | tr -s ' ' | tr '\n' ' '
+  echo
+done
