@@ -1,7 +1,7 @@
-# repo: <repo-artifacts> (solo lectura)
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <sis> (sistema a excluir del conteo)
-cd "<ruta-repos>/<repo-artifacts>"
-git fetch -q origin
-git ls-tree -r --name-only origin/co-dev -- co/data_source | grep -E '\.ya?ml$' | grep -v '/<sis>/' |
-while read f; do git show "origin/co-dev:$f" | grep -E '^\s*scheduling:' | sed -E "s/.*scheduling:\s*//; s/['\"]//g"; done |
-sort | uniq -c | sort -k3,3n -k2,2n
+# repo: <repo-artifacts> (solo lectura; correr dentro del repo, después de un fetch)
+# Reemplazar antes de correrlo: <hash-1> <hash-2> (commits a rastrear) · <texto-commit> (frase del mensaje del commit)
+for c in <hash-1> <hash-2>; do
+  echo "== $c"; git branch -r --contains $c
+done
+git log --oneline origin/co-prd..origin/co-dev --grep='<texto-commit>' | head -3
+git show --stat <hash-1> | tail -5
