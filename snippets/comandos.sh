@@ -1,7 +1,6 @@
-# repo: <repo-data-models> y scratch
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-data-models> · <dbt-proyecto> · <dominio> · <ruta-scratch> · <sis> · <texto> (texto a buscar en out/<sis>/)
-cd "<ruta-repos>/<repo-data-models>"
-git checkout -- <dbt-proyecto>/models/std_<dominio>/__sources.yml
-git status --short
+# desde: <ruta-scratch>/scripts
+# Reemplazar antes de correrlo: <ruta-scratch> · <ruta-repos> · <repo-data-models> · <dbt-proyecto> · <dominio> · <sis> · <texto> (texto a buscar en out/<sis>/)
 cd "<ruta-scratch>/scripts"
-grep -rn '<texto>' out/<sis>/ | cut -c1-160
+M="<ruta-repos>/<repo-data-models>"
+cp "$M/<dbt-proyecto>/models/std_<dominio>/__sources.yml" out/<sis>/out/models/<dbt-proyecto>/models/std_<dominio>/__sources.yml
+grep -rn '<texto>' out/<sis>/ ; echo "<texto>: $?"
