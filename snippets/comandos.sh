@@ -1,7 +1,12 @@
 # desde: <ruta-scratch>/scripts (solo lectura)
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <sis> (carpeta del sistema en out/artifacts/co/data_source)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <sis> (sistema, en out/<sis>/out)
 ART="<ruta-repos>/<repo-artifacts>"
-for f in out/artifacts/co/data_source/<sis>/*/*.yaml; do
-  r="$ART/${f#out/artifacts/}"
-  git -C "$ART" show "origin/co-dev:${r#$ART/}" 2>/dev/null | diff -q - "$f" >/dev/null || echo "CAMBIA $(basename "$f")"
+find out/<sis>/out -path '*co/data_source/<sis>/*' -name '*.yaml' | sort | while read f; do
+  r="co/${f#*/co/}"
+  if git -C "$ART" show "origin/co-dev:$r" 2>/dev/null | diff -q -w - "$f" >/dev/null; then
+    echo "IGUAL  $(basename "$f")"
+  else
+    echo "CAMBIA $(basename "$f")"
+    git -C "$ART" show "origin/co-dev:$r" 2>/dev/null | diff -w - "$f" | grep -E '^[<>]' | grep -v 'dl2-gen' | head -4
+  fi
 done
