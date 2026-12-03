@@ -1,13 +1,12 @@
-# repo: <repo-artifacts> (solo lectura)
-# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <ruta-scratch> · <rama-companero> · <sis-1> (sistema a comparar a mano vs generado) · <carpeta-1> (carpeta de tablas del compañero) · <sis-ok-jdbc> · <sis-gen-jdbc> · <sis-ok-cipher> · <sis-gen-cipher>
+# repo: <repo-artifacts> · rama nueva desde co-dev (cambio exclusivo de dev, gitflow §6)
+# Reemplazar antes de correrlo: <ruta-repos> · <repo-artifacts> · <rama-fix> · <sis> · <tabla> (carpeta de la ingesta a ajustar)
 cd "<ruta-repos>/<repo-artifacts>"
-git fetch -q origin
-P=<ruta-scratch>/scripts/comparar_ingestas.py   # copiarlo ahí desde Descargas
-primero() { git ls-tree -r --name-only $1 -- co/data_source/$2/ | grep -v all_tables | grep '\.yaml$' | head -1; }
-SIS1_OK=$(git ls-tree -r --name-only origin/<rama-companero> -- co/data_source/<sis-1>/<carpeta-1>/ | grep -v _base | grep '\.yaml$' | head -1)
-echo "### 1 JDBC: a mano vs generado"
-python $P origin/<rama-companero>:$SIS1_OK origin/co-dev:$(primero origin/co-dev <sis-1>)
-echo "### 2 JDBC: el que funciona vs generado"
-python $P origin/co-dev:$(primero origin/co-dev <sis-ok-jdbc>) origin/co-dev:$(primero origin/co-dev <sis-gen-jdbc>)
-echo "### 3 CIPHER: el que funciona vs generado"
-python $P origin/co-dev:$(primero origin/co-dev <sis-ok-cipher>) origin/co-dev:$(primero origin/co-dev <sis-gen-cipher>)
+git fetch -q origin && git switch -q -c <rama-fix> origin/co-dev --no-track
+F=$(git ls-files co/data_source/<sis> | grep '<tabla>/.*\.yaml$' | head -1); echo $F
+python - "$F" <<'EOF'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding='utf-8').read()
+n = re.sub(r"\n[ \t]*- key: '?csv\.encoding'?\n[ \t]*value: [^\n]*", "", t)
+print('líneas quitadas:', t.count('\n') - n.count('\n')); open(p, 'w', encoding='utf-8', newline='\n').write(n)
+EOF
+git diff --stat
