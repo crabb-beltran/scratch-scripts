@@ -38,3 +38,4 @@ git show origin/co-dev:dbt_project.yml > /tmp/ref.yml && python ../../scratch/sc
 
 - `queries/oracle_estadisticas_tablas.sql`: estadísticas de tablas de dos esquemas Oracle (`all_tables`): filas, bloques, tamaño aproximado y días sin analizar. Reemplazar los marcadores `{SISTEMA_*_OWNER_DB}` por los esquemas reales.
 - `queries/bigquery_columnas_control.sql`: verifica en `INFORMATION_SCHEMA.COLUMNS` que las columnas de control (`information_date`, `extraction_date`, `execution_dttm`, `source`) existen en un conjunto de tablas std, con su posición y tipo.
+- `queries/bigquery_columnas_fecha_string_y_particiones.sql`: en una tabla `_hist`, lista las columnas STRING con nombre de fecha/hora (candidatas a conversión de tipo) y cuenta filas, particiones por `information_date` y el rango cubierto.
