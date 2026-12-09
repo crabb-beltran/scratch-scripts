@@ -1,8 +1,6 @@
-# repo: <repo-artifacts> (solo lectura; correr dentro del repo, después de un fetch)
-# Reemplazar antes de correrlo: <sis-1> <sis-2> <sis-3> (sistemas con prueba de conexión)
-for s in <sis-1> <sis-2> <sis-3>; do
-  f=co/data_source/$s/all_tables/${s}_all_tables.yaml
-  echo "===== $s"
-  git diff -U0 --ignore-cr-at-eol origin/co-dev origin/co-prd -- "$f" \
-    | grep -E '^[-+]' | grep -vE '^(\+\+\+|---)' | cut -c1-110
-done
+# repo: <repo-artifacts>
+# Reemplazar antes de correrlo: <rama-fix> · <sis> (sistema de la prueba de conexión) · <cron-actual> (cron a reemplazar, con comillas simples, p. ej. '5 6 \* \* \*') · <cron-nuevo> (p. ej. '40 6 * * *')
+git switch -c <rama-fix> origin/co-prd
+f=co/data_source/<sis>/all_tables/<sis>_all_tables.yaml
+sed -i "s/days_whitout_analyzing/days_without_analyzing/; s/<cron-actual>/<cron-nuevo>/" "$f"
+git diff --ignore-cr-at-eol -U0 -- "$f" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---)' | cut -c1-110
