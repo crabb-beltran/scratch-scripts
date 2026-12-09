@@ -1,18 +1,15 @@
-# repo: <repo-artifacts> (solo lectura; desde la raíz del repo)
-# Reemplazar antes de correrlo: <sis-1> <sis-2> <sis-3> (sistemas cuyas pruebas de conexión se comparan; en las dos listas `for`)
-# 1) lista de columnas por sistema (deben ser idénticas)
-for s in <sis-1> <sis-2> <sis-3>; do
-  echo "== $s"
-  grep -E "^\s*columns:" co/data_source/$s/all_tables/${s}_all_tables.yaml | sed -E "s/^\s*//"
-done
+# repo: <repo-artifacts> (solo lectura; correr dentro del repo)
+# Reemplazar antes de correrlo: <ticket-num> (número del ticket, para buscar la rama) · <rama-feature> (rama de la tarea) · <sis-1> <sis-2> <sis-3> (sistemas con prueba de conexión)
+git fetch --all --prune
+git branch -r | grep <ticket-num> ; echo "rama remota: $?"
 
-# 2) typo y alias viejos en español (deben dar 1 = sin residuos)
-grep -rnE 'whitout|consult_date|dias_sin_analizar|fecha_consulta' co/data_source/*/all_tables/ ; echo "residuos: $?"
+B=origin/<rama-feature>
+# si la rama ya se borró, usa el merge commit de prd:
+# B=$(git log origin/co-prd --merges --grep='<ticket-num>' -1 --format=%H)
 
-# 3) cada alias del columns aparece en el query_string
-for s in <sis-1> <sis-2> <sis-3>; do
-  f=co/data_source/$s/all_tables/${s}_all_tables.yaml
-  for c in $(grep -E "^\s*columns:" "$f" | sed -E "s/.*columns:\s*'?//; s/'?\s*$//" | tr ',' ' '); do
-    printf '%s %-24s %s\n' "$s" "$c" "$(grep -ci "\b$c\b" "$f")"
-  done
-done | awk '$3<2 {print "FALTA:", $0}' ; echo "faltantes revisados"
+# conflictos simulados contra co-dev (no toca nada)
+git merge-tree --write-tree --name-only origin/co-dev "$B" | tail -n +2 ; echo "merge-tree: ${PIPESTATUS[0]}"
+
+# qué difiere hoy entre dev y prd en los archivos de la prueba
+git diff --stat origin/co-dev origin/co-prd -- \
+  co/data_source/{<sis-1>,<sis-2>,<sis-3>}/all_tables ci/checks/known_debt.txt co/variables.yaml
