@@ -1,7 +1,13 @@
-# repo: <repo-artifacts>
-# Reemplazar antes de correrlo: <rama-chore> · <sis-1> <sis-2> <sis-3> (sistemas con prueba de conexión; van en una sola línea de checkout)
+# repo: <repo-artifacts> · rama de trabajo (la que integra co-prd)
+# Reemplazar antes de correrlo: <sis> (sistema cuya prueba de conexión se toma de prd)
 git fetch origin
-git switch -c <rama-chore> origin/co-dev
-git checkout origin/co-prd -- co/data_source/<sis-1>/all_tables co/data_source/<sis-2>/all_tables co/data_source/<sis-3>/all_tables ci/checks/known_debt.txt co/variables.yaml
-git diff --cached --stat
-git diff --cached -- co/variables.yaml | grep -E '^[-+]' | grep -vE '^(\+\+\+|---)' | sed -E 's/:.*/: …/'
+git merge origin/co-prd                 # deja los conflictos marcados
+# all_tables: la versión vigente es la de prd
+git checkout --theirs co/data_source/<sis>/all_tables/<sis>_all_tables.yaml
+# known_debt.txt y variables.yaml: UNIÓN a mano en VS Code (Accept Both),
+# conservando las entradas/llaves de la rama + las nuevas de prd; sin marcadores <<<<
+grep -n '^<<<<<<<\|^>>>>>>>' ci/checks/known_debt.txt co/variables.yaml ; echo "marcadores: $?"   # debe ser 1
+git add ci/checks/known_debt.txt co/variables.yaml co/data_source/<sis>/all_tables
+python ci/checks/run_checks.py --base origin/co-prd --checks keys,render,syntax,hardcoded,structure
+git commit                              # mensaje de merge por defecto
+git push
