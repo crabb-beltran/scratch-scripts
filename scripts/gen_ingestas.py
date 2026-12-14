@@ -16,6 +16,7 @@ scripts/
     policy_tags*.csv · dominios_operacionales.csv · sinonimos.csv (opcional) · config.yaml (ramas DL 1.0)
   out/<sistema>/
     in/   <sis>_tablas.csv (una fila por tabla) · <sis>_columnas.csv (una fila por columna: único archivo con Gobierno)
+          · <sis>_gobierno*.csv (opcional: hoja «Metadata Data» del archivo de productivización, exportada tal cual)
           · <sis>_ddl.csv (opcional) · .estado.json (estado interno del script, oculto: no se edita)
     out/  ESTADO.md · trazabilidad_dl1.csv (SENSIBLE: valores de conexión DL 1.0)
           artifacts/co/data_source/<sis>/<tabla>/*  · artifacts/co/variables.yaml   (rutas del repo destino)
@@ -24,8 +25,8 @@ scripts/
           models/<dbt_proyecto>/models/std_<dominio>/<tabla>/* · models/.../std_<dominio>/__sources.yml
 
 Por sistema: scan (columnas DL 1.0 + DDL, tipos, policy tags, estado_gobierno) → conexión DL 1.0 (rama productiva)
-→ render. Idempotente: conserva lo editado a mano y lo resuelto por gobierno. Una tabla queda LISTO cuando no le
-queda nada POR_CONFIRMAR, ninguna columna incluida pendiente de Gobierno y sus llaves existen en los ambientes de desarrollo y producción del variables.yaml de la rama de trabajo.
+→ render. Idempotente: conserva lo editado a mano y lo resuelto por gobierno. Una tabla queda LISTO (puede ir a dev) cuando
+no le queda nada POR_CONFIRMAR, ninguna columna incluida en `pendiente` y sus llaves existen en los ambientes de desarrollo y producción del variables.yaml de la rama de trabajo; queda LISTO PRD (aval para producción) cuando además todas sus columnas incluidas están `aprobado` por Gobierno.
 Repos: por defecto ../../<repos_raiz> de in/cliente.yaml (o --repos / DL2_REPOS). Nunca se escriben.
 """
 import argparse, contextlib, copy, csv, hashlib, io, json, os, re, shutil, subprocess, sys, unicodedata
@@ -34,7 +35,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.9", "v1", "dl2-gen"   # v6.8 (26-nov-2026)
+VERSION, GEN, MARCA = "6.10", "v1", "dl2-gen"   # v6.10 (14-dic-2026): archivo de Gobierno y estados pendiente | dev | aprobado
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -56,7 +57,7 @@ CLIENTE_DEFECTO = {
     "palabras_vacias_extra": [],   # opcional: palabras adicionales que el clasificador ignora
     "sistema_nombre": {},          # opcional: {codigo_sistema: nombre DL 2.0}; todo lo emitido (carpetas, llaves, recursos, modelos) usa el nombre
     "nombres_anteriores": {},      # opcional: {codigo_sistema: [nombres de recurso usados antes]} para migrar valores de buckets/dataset
-    "aprobacion_total": False,     # True: solo `aprobado` pasa a LISTO (con False, `sugerido` también pasa)
+    "aprobacion_total": False,     # True: solo `aprobado` pasa a LISTO (con False, `dev` también pasa)
     "umbral_borrado": 0.2,         # CDC: fracción de borrados sobre lo vigente a partir de la cual el modelo aborta
     "prefijo_dag": "xx_",
     "csv_encoding": "",            # v6.8.5: csv.encoding del extractor JDBC; vacío = no se emite (default del extractor)          # prefijo del id del DAG de extracción en Composer: <prefijo><sistema>_<tabla>-extraction
@@ -98,7 +99,7 @@ TOPICO = {False: tuple(CLI["topicos"]["jdbc"]), True: tuple(CLI["topicos"]["ciph
 CONN = {"source.address", "extractor.host", "extractor.port", "extractor.sid", "@owner", ENV_USER, ENV_PASS}
 
 # Columnas de <sis>_tablas.csv en su orden: (nombre, quién la llena, valor por defecto). `tabla` = <sistema>_<tabla> (llave con
-# columnas.csv); `estado` (LISTO / BORRADOR / SIN FUENTE) y `sugerencias` (solo lectura) las escribe el script en cada corrida.
+# columnas.csv); `estado` (LISTO PRD / LISTO / BORRADOR / SIN FUENTE) y `sugerencias` (solo lectura) las escribe el script en cada corrida.
 TABLAS = [
     ("tabla_origen", "excel", ""), ("sistema_origen", "excel", ""), ("dominio", "excel", ""), ("subdominio", "excel", ""),
     ("tabla", "scan", ""), ("estado", "scan", ""), ("ticket", "manual", PEND),
@@ -158,8 +159,8 @@ DINAMICO = re.compile(r"var\(|target\.|env_var\(")
 EMAIL_KEY, EQUIPO = CLI["email_key"], CLI["equipo"]
 FALLBACK = {"extractor.job_namespace": "{K8S-NAMESPACE}", "extractor.env#source.datasource.secretProject": "{SM_PROJECT_ID}"}
 
-# Gobierno de columnas: con False, `sugerido` (coincidencia confiable del catálogo) no bloquea y solo pendiente / en revisión
-# bloquean; con True (CLI aprobacion_total) solo `aprobado` pasa a LISTO.
+# Gobierno de columnas (v6.10): `pendiente` bloquea; `dev` (tag válido del script o del equipo) pasa a LISTO; `aprobado` lo pone
+# solo el archivo de Gobierno y da LISTO PRD. Con True (CLI aprobacion_total) solo `aprobado` pasa a LISTO.
 APROBACION_TOTAL = bool(CLI["aprobacion_total"])
 TEAM_REPORT = CLI["team_to_report"]        # label/campo team_to_report: configuración, ya no va en el CSV de tablas
 
@@ -1125,14 +1126,18 @@ def sugerir_estrategia(ddl_t, llave_unica):
 
 # ----------------------------------------------------------------------------- CSV de trabajo: tablas, columnas y estado interno
 ESTADO_JSON = ".estado.json"      # out/<sis>/in/.estado.json: estado interno del script por tabla (nadie lo edita)
-ESTADOS_GOB = ("sugerido", "pendiente", "en revisión", "aprobado")   # escritura exacta de estado_gobierno
+ESTADOS_GOB = ("pendiente", "dev", "aprobado")   # v6.10: escritura exacta de estado_gobierno
+LISTOS = ("LISTO", "LISTO PRD")                  # estados de tabla que pueden ir a la rama de trabajo
+GOB_MARCA = ".gobierno_v610"                     # out/<sis>/in/: migración única de los `aprobado` anteriores a `dev`
+GOB_RESP = "Gobierno"                            # responsable que escribe el archivo de Gobierno (base del aprendizaje)
 GOB_MANUAL = ("responsable", "ticket", "fecha_resolucion", "observaciones")   # los llena el equipo / Gobierno: se conservan
 
 
 def estado_gob(v):
-    """estado_gobierno con variantes de mayúsculas, tildes o guion bajo -> sugerido | pendiente | en revisión | aprobado.
-    Valor vacío o no reconocido -> ''."""
-    return {"sugerido": "sugerido", "pendiente": "pendiente", "en_revision": "en revisión", "revision": "en revisión",
+    """estado_gobierno con variantes de mayúsculas, tildes o guion bajo -> pendiente | dev | aprobado.
+    Valores anteriores: sugerido -> dev; en revisión -> pendiente. Vacío o no reconocido -> ''."""
+    return {"pendiente": "pendiente", "en_revision": "pendiente", "revision": "pendiente",
+            "dev": "dev", "sugerido": "dev", "aprobado_dev": "dev",
             "aprobado": "aprobado", "aprobada": "aprobado"}.get(norm(v), "")
 
 
@@ -1195,7 +1200,7 @@ def escribir_tablas(tpath, filas):
 
 def importar_escalamiento(prev_cols, esc_rows, cat):
     """Migración (una vez) de <sis>_pt_por_confirmar.csv a <sis>_columnas.csv: tag_definido válido -> policy_tag con estado
-    aprobado; estado en revisión -> estado_gobierno; responsable, ticket, fecha_resolucion y observaciones se completan
+    aprobado; estado en revisión -> pendiente; responsable, ticket, fecha_resolucion y observaciones se completan
     donde columnas.csv no tiene valor. -> cantidad de filas importadas."""
     n = 0
     for e in esc_rows:
@@ -1212,8 +1217,8 @@ def importar_escalamiento(prev_cols, esc_rows, cat):
         else:
             if definido:
                 old["_definido_invalido"] = definido
-            if estado_gob(e.get("estado")) == "en revisión" and estado_gob(old.get("estado_gobierno")) != "aprobado":
-                old["estado_gobierno"] = "en revisión"
+            if estado_gob(e.get("estado")) == "pendiente" and estado_gob(old.get("estado_gobierno")) != "aprobado":
+                old["estado_gobierno"] = "pendiente"
         for k in GOB_MANUAL:
             if e.get(k) and not old.get(k):
                 old[k] = e[k]
@@ -1223,7 +1228,122 @@ def importar_escalamiento(prev_cols, esc_rows, cat):
 
 def con_gobierno(c):
     """¿La fila de columnas.csv lleva decisiones de Gobierno que no se deben perder?"""
-    return any(c.get(k) for k in GOB_MANUAL) or estado_gob(c.get("estado_gobierno")) in ("aprobado", "en revisión")
+    return any(c.get(k) for k in GOB_MANUAL) or estado_gob(c.get("estado_gobierno")) == "aprobado"
+
+
+# ----------------------------------------------------------------------------- archivo de Gobierno (productivización)
+GOB_CAMPOS = {"tabla": ("nombre_tabla",), "columna": ("nombre_columna",), "descripcion": ("descripcion_dato",),
+              "clasificacion": ("clasificacion",), "policy": ("policy", "policy_tag", "policy_tags")}
+
+
+def leer_gobierno(paths):
+    """Hoja «Metadata Data» del archivo de productivización exportada a CSV, sin editar. Busca la fila de encabezados
+    (la que trae «Nombre Columna» y «Policy») e ignora las filas de instrucciones de arriba; columnas por nombre.
+    -> ({(TABLA sin esquema, COLUMNA): {policy, clasificacion, descripcion, archivo}}, mensajes)"""
+    out, msgs = {}, []
+    for p in paths:
+        p, raw = Path(p), Path(p).read_bytes()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252")
+        filas, h = None, None
+        for d in (";", ",", "\t"):
+            cand = list(csv.reader(io.StringIO(text), delimiter=d))
+            h = next((i for i, r in enumerate(cand) if "nombre_columna" in {norm(x) for x in r}
+                      and {norm(x) for x in r} & set(GOB_CAMPOS["policy"])), None)
+            if h is not None:
+                filas = cand
+                break
+        if filas is None:
+            msgs.append(f"{p.name}: sin fila de encabezados con «Nombre Columna» y «Policy»: se ignora")
+            continue
+        head = [norm(x) for x in filas[h]]
+        pos = {k: next((i for i, x in enumerate(head) if x in alts), None) for k, alts in GOB_CAMPOS.items()}
+        if pos["tabla"] is None:
+            msgs.append(f"{p.name}: falta la columna «Nombre Tabla»: se ignora")
+            continue
+        n = 0
+        for r in filas[h + 1:]:
+            val = lambda k: " ".join(r[pos[k]].split()) if pos[k] is not None and pos[k] < len(r) else ""
+            t, c = val("tabla"), val("columna")
+            if not t or not c:
+                continue
+            out[(t.split(".")[-1].upper(), c.upper())] = {"policy": val("policy"), "clasificacion": val("clasificacion"),
+                                                          "descripcion": val("descripcion"), "archivo": p.name}
+            n += 1
+        msgs.append(f"{p.name}: {n} columnas")
+    return out, msgs
+
+
+def tag_de_gobierno(nombre, cat):
+    """Nombre que usa Gobierno ('Account Numbers', 'Date (DD-MM-YYYY)', 'Groups') o la llave -> (llave vigente, nota)."""
+    nombre = (nombre or "").strip()
+    if not norm(nombre):
+        return "", "sin policy tag"
+    if nombre.upper().startswith(("PT_", "POLICY_TAG")):
+        return normalizar_tag(nombre, cat)
+    nombres = {norm(d["nombre"]): pt for pt, d in cat["tags"].items() if d.get("nombre")}
+    for k in cat["retiradas"]:                      # retirados por su nombre corto (PT_IU_GROUPS -> 'groups')
+        if k.count("_") >= 2:
+            nombres.setdefault(norm(k.split("_", 2)[2]), k)
+    key = nombres.get(norm(nombre))
+    return normalizar_tag(key, cat) if key else ("", f"'{nombre}' no está en el catálogo")
+
+
+def _obs(c, nota, quitar=None):
+    """Agrega una nota a `observaciones` sin repetirla; `quitar` borra las notas anteriores que empiezan así."""
+    xs = [x.strip() for x in (c.get("observaciones") or "").split(" | ") if x.strip()]
+    xs = [x for x in xs if not (quitar and x.startswith(quitar))]
+    if nota and nota not in xs:
+        xs.append(nota)
+    c["observaciones"] = " | ".join(xs)
+
+
+def aplicar_gobierno(old, gob, cat, hoy):
+    """Aplica una fila del archivo de Gobierno sobre la fila de columnas.csv (en memoria). Tag válido y clasificación
+    coherente -> aprobado (tag + descripción de Gobierno); si no -> pendiente con el motivo. -> 'aprobado' | 'devuelto'"""
+    tag, nota = tag_de_gobierno(gob["policy"], cat)
+    clas = cat["tags"].get(tag, {}).get("clasif", "")
+    motivo = ""
+    if tag not in cat["tags"]:
+        motivo = nota or f"{tag} no está en el catálogo"
+    elif gob["clasificacion"] and clas and norm(gob["clasificacion"]) != norm(clas):
+        motivo = f"clasificación '{gob['clasificacion']}' no corresponde a {tag} ({clas})"
+    old["responsable"] = GOB_RESP
+    pref = "Gobierno: "
+    if motivo:
+        old["estado_gobierno"] = "pendiente"
+        _obs(old, f"{pref}devuelto: {motivo} ({gob['policy'] or 'vacío'})", quitar=pref)
+        return "devuelto"
+    cambio = (old.get("policy_tag") or "").strip().upper() != tag or estado_gob(old.get("estado_gobierno")) != "aprobado"
+    old["policy_tag"], old["estado_gobierno"] = tag, "aprobado"
+    if cambio or not old.get("fecha_resolucion"):
+        old["fecha_resolucion"] = hoy
+    notas = [nota] if nota else []
+    if gob["descripcion"]:                          # la descripción la valida el Steward: manda la de Gobierno
+        old["descripcion"] = gob["descripcion"]
+        notas.append("descripción de Gobierno")
+    _obs(old, f"{pref}aprobado" + (f" ({'; '.join(notas)})" if notas else ""), quitar=pref)
+    return "aprobado"
+
+
+def aprendidas(cpath):
+    """Tags aprobados por Gobierno en los demás sistemas (out/*/in/*_columnas.csv con responsable Gobierno).
+    -> {COLUMNA: {tag: {sistemas}}}. Se usan solo como sugerencia: no aprueban nada."""
+    idx = defaultdict(lambda: defaultdict(set))
+    cpath = Path(cpath)
+    if cpath.parent.name != "in":
+        return idx
+    for p in sorted(cpath.parent.parent.parent.glob("*/in/*_columnas.csv")):
+        if p.resolve() == cpath.resolve():
+            continue
+        for c in read_csv(p):
+            pt = (c.get("policy_tag") or "").strip().upper()
+            if estado_gob(c.get("estado_gobierno")) == "aprobado" and (c.get("responsable") or "").strip() == GOB_RESP \
+                    and pt.startswith("PT_") and (c.get("incluir") or "sí").strip().lower() != "no":
+                idx[(c.get("columna") or "").upper()][pt].add(p.stem.removesuffix("_columnas"))
+    return idx
 
 
 # ----------------------------------------------------------------------------- scan
@@ -1250,6 +1370,19 @@ def cmd_scan(a):
                 c["tag_sugerido"] = c.get("tag_catalogo", "")
             prev_cols[c.get("tabla", "")][c.get("columna", "").upper()] = c
     migrados = importar_escalamiento(prev_cols, read_csv(epath), cat) if epath.exists() else 0
+    marca = cpath.with_name(GOB_MARCA)              # v6.10: los `aprobado` anteriores los puso el equipo -> dev (una vez)
+    a_dev = 0
+    if not marca.exists():
+        for d in prev_cols.values():
+            for c in d.values():
+                if norm(c.get("estado_gobierno")) == "aprobado" and (c.get("responsable") or "").strip() != GOB_RESP:
+                    c["estado_gobierno"], c["_migrado"] = "dev", True
+                    a_dev += 1
+    gpaths = sorted({*cpath.parent.glob(f"{tpath.stem.replace('_tablas', '')}_gobierno*.csv"),
+                     *IN.glob(f"{tpath.stem.replace('_tablas', '')}_gobierno*.csv")})
+    gob, gob_msgs = leer_gobierno(gpaths) if gpaths else ({}, [])
+    gob_usadas, est_gob, hoy = set(), Counter(), date.today().isoformat()
+    learned = aprendidas(cpath)
     maestra = tpath.stem.replace("_tablas", "")
     ddl, drepo = load_ddl(tpath.with_name(f"{maestra}_ddl.csv")), defaults_repo(a.artifacts)
     rows, cols_out, est, tablas_cols = [], [], Counter(), []
@@ -1356,6 +1489,9 @@ def cmd_scan(a):
     surrogates = {sin_alias(c) for *_, ddl_t, _o, nombres in tablas_cols for c in nombres
                   if SURROGATE.search(norm((ddl_t.get("cols", {}).get(c) or {}).get("comments", "")).replace("_", " "))}
     for row, sistema, key, src1, sch, ddl_t, origen, nombres in tablas_cols:
+        cands = {(row.get("tabla_fuente") or "").upper(), (row.get("tabla_origen") or "").split(".")[-1].upper(),
+                 key.upper(), key.split("_", 1)[-1].upper()} - {""}
+        gobt = {c_: (t_, c_) for (t_, c_) in gob if t_ in cands}
         dcols = ddl_t.get("cols", {})
         repetidos = Counter((d.get("comments") or "").strip().upper() for d in dcols.values() if (d.get("comments") or "").strip())
         tipos = dict(zip([c.upper() for c in src1.get("cols", [])], src1.get("tipos", [])))
@@ -1364,23 +1500,35 @@ def cmd_scan(a):
         exprs = src1.get("exprs", {})
         for i, c in enumerate(nombres, 1):
             old = prev_cols[key].get(c, {})
+            if c in gobt:                                # v6.10: el archivo de Gobierno manda (tag, estado y descripción)
+                est_gob[aplicar_gobierno(old, gob[gobt[c]], cat, hoy)] += 1
+                gob_usadas.add(gobt[c])
             sin_pref = c.split("_", 1)[1] if "_" in c and c.split("_")[0] in alias else c
             sugt, regla, obs0 = clasificar(sin_pref, cat)
             dd = dcols.get(c, {})
             coment = (dd.get("comments") or "").strip()
             if coment:
                 sugt, regla, obs0 = con_ddl(sin_pref, coment, sugt, regla, obs0, cat, surrogates)
+            ap = learned.get(c) or learned.get(sin_pref)   # v6.10: lo aprobado por Gobierno en otros sistemas
+            if ap and c not in gobt:
+                if len(ap) == 1 and next(iter(ap)) in cat["tags"]:
+                    t_ = next(iter(ap))
+                    sugt, regla, obs0 = t_, f"aprobado por Gobierno en {', '.join(sorted(ap[t_]))}", ""
+                elif len(ap) > 1:
+                    obs0 = "ambiguo: Gobierno aprobó tags distintos en otros sistemas (" + \
+                        ", ".join(f"{t_} en {', '.join(sorted(v))}" for t_, v in sorted(ap.items())) + "): escalar"
             control = bool(CONTROL.search(old.get("expresion") or exprs.get(c, "") or "")) and not dd
             if control:                                  # fecha de carga calculada en la extracción: sin dato del cliente
                 sugt, regla, obs0 = OTHERS, "columna de control", ""
-            # estado_gobierno previo: aprobado y en revisión los fija Gobierno (no se recalculan ni se bajan)
+            # estado_gobierno previo: aprobado lo fija Gobierno (no se recalculan ni se bajan)
             crudo = (old.get("estado_gobierno") or "").strip()
-            est_prev = estado_gob(crudo) or ("en revisión" if crudo else "")   # no reconocido: se conserva y bloquea
-            aprob = est_prev == "aprobado"
+            est_prev = estado_gob(crudo) or ("pendiente" if crudo else "")   # no reconocido: se conserva y bloquea
+            aprob = est_prev == "aprobado"               # v6.10: solo Gobierno (archivo de productivización)
             pt_old, sug_prev = (old.get("policy_tag") or "").strip(), (old.get("tag_sugerido") or "").strip()
-            manual = bool(pt_old) and pt_old.upper() != PEND and pt_old != sug_prev and not aprob   # tag editado a mano
-            actual = pt_old if aprob else (old.get("policy_tag") or str(prevj.get(c, {}).get("policy_tag", "")))
-            if not aprob and (actual.strip().upper() == PEND or (sug_prev and actual == sug_prev)):
+            manual = (bool(pt_old) and pt_old.upper() != PEND and pt_old != sug_prev and not aprob) or \
+                bool(old.get("_migrado") and pt_old)     # tag editado a mano (o `aprobado` anterior del equipo)
+            actual = pt_old if aprob or old.get("_migrado") else (old.get("policy_tag") or str(prevj.get(c, {}).get("policy_tag", "")))
+            if not aprob and not old.get("_migrado") and (actual.strip().upper() == PEND or (sug_prev and actual == sug_prev)):
                 # sugerencia previa del script (igual al catálogo): se recalcula; un tag cambiado a mano se conserva
                 actual = str(prevj.get(c, {}).get("policy_tag", ""))  # sugerencia previa del script: se recalcula
             obs = [obs0] if obs0 and obs0 != "sin coincidencia en catálogo" else []
@@ -1437,22 +1585,22 @@ def cmd_scan(a):
                                                 or ("Fecha y hora de carga en la extracción (control)" if control else "")
                                                 or PEND)
             revisar = "; ".join(dict.fromkeys(obs))
-            # estado_gobierno: pendiente donde antes se escalaba; aprobado / en revisión no se bajan; un pendiente con
-            # responsable, ticket u observaciones (trabajo humano) se conserva
+            # estado_gobierno: pendiente donde antes se escalaba; aprobado no se baja; un pendiente con responsable,
+            # ticket u observaciones (trabajo humano) o con un valor no reconocido se conserva
             escala = (tag == PEND or "ambiguo" in revisar or "no existe" in revisar or "escalar" in revisar) \
                 and not aprob and incluir != "no"
             tocado = any(old.get(k) for k in ("responsable", "ticket", "observaciones"))
             del_usuario = est_prev == "pendiente" and pend_script is not None and f"{key}|{c}" not in pend_script
-            if est_prev in ("aprobado", "en revisión") or (est_prev == "pendiente" and (tocado or del_usuario)):
+            if est_prev == "aprobado" or (est_prev == "pendiente" and (tocado or del_usuario or not estado_gob(crudo))):
                 eg = est_prev
             else:
-                eg = "pendiente" if escala else "sugerido"
+                eg = "pendiente" if escala else "dev"
                 if escala:
                     pend_nuevo.add(f"{key}|{c}")
             # notas de una sola vez que se conservan mientras la fila no cambie (el scan corre dos veces por corrida)
             previas = [x.strip() for x in (old.get("motivo") or "").split(";")]
             nota_no_rec = f"estado_gobierno '{crudo}' no reconocido: usar {' | '.join(ESTADOS_GOB)}" if crudo and not estado_gob(crudo) \
-                else next((x for x in previas if "no reconocido" in x and x.startswith("estado_gobierno '")), "") if eg == "en revisión" else ""
+                else next((x for x in previas if "no reconocido" in x and x.startswith("estado_gobierno '")), "") if eg == "pendiente" else ""
             notas_ret = [x for x in previas if (m_ := re.fullmatch(r"\S+ retirado -> (\S+)", x)) and m_.group(1) == tag and x not in revisar]
             motivo = "; ".join(x for x in (
                 revisar, *notas_ret, f"regla: {regla}" if revisar and regla else "", "cifrada en DL 1.0" if c in cifr else "",
@@ -1469,9 +1617,10 @@ def cmd_scan(a):
             continue
         for old in d.values():
             if con_gobierno(old):
-                cols_out.append({k: old.get(k, "") for k in COLUMNAS} | {"estado_gobierno": estado_gob(old.get("estado_gobierno")) or "sugerido"})
+                cols_out.append({k: old.get(k, "") for k in COLUMNAS} | {"estado_gobierno": estado_gob(old.get("estado_gobierno")) or "dev"})
     escribir_tablas(tpath, rows)
     write_csv(cpath, cols_out, COLUMNAS)
+    marca.write_text(f"v{VERSION}: aprobado del equipo -> dev ({a_dev} columnas)\n", encoding="utf-8")
     ppath.write_text(json.dumps(sorted(pend_nuevo | ((pend_script or set()) & {f"{x['tabla']}|{x['columna']}" for x in cols_out
                                                                                 if x.get("estado_gobierno") == "pendiente"})), indent=0),
                      encoding="utf-8")
@@ -1488,6 +1637,13 @@ def cmd_scan(a):
           f"{est['sin tag']} sin tag, {est['resuelto']} aprobados por Gobierno, {est['adoptado']} adoptados · "
           f"distintos al catálogo: {sum(1 for c in cols_out if c['tag_sugerido'] and c['tag_sugerido'] != c['policy_tag'])} · "
           f"pendientes de Gobierno: {sum(1 for c in cols_out if c['estado_gobierno'] == 'pendiente')} ({cpath.name})")
+    if a_dev:
+        print(f"  migración v6.10: {a_dev} columnas `aprobado` del equipo pasan a `dev` (Gobierno las aprueba con su archivo)")
+    if gpaths:
+        sin_cruce = sorted(set(gob) - gob_usadas)
+        print(f"  Gobierno ({'; '.join(gob_msgs)}): {est_gob['aprobado']} aprobadas · {est_gob['devuelto']} devueltas "
+              f"(pendiente, motivo en observaciones) · {len(sin_cruce)} sin tabla o columna en {cpath.name}"
+              + (f": {', '.join(f'{t}.{c}' for t, c in sin_cruce[:10])}{' …' if len(sin_cruce) > 10 else ''}" if sin_cruce else ""))
     for r in rows:
         nc = [c for c in cols_out if c["tabla"] == f"{r['sistema']}_{r['tabla']}"]
         pend = sum(1 for c in nc if c["descripcion"] == PEND)
@@ -2355,11 +2511,12 @@ def paso_render(a, maestra, propuestas, estado_conn):
         if npt:
             pend.append(f"policy tag sin definir o fuera del catálogo en {npt} columnas de {maestra}_columnas.csv (Gobierno)"
                         + (f", {nuevas} son columnas nuevas ({NUEVA})" if nuevas else ""))
-        bloquea = ("pendiente", "en revisión") if not APROBACION_TOTAL else ("pendiente", "en revisión", "sugerido")
+        bloquea = ("pendiente",) if not APROBACION_TOTAL else ("pendiente", "dev")
+        prd = bool(cols) and all(estado_gob(c.get("estado_gobierno")) == "aprobado" for c in cols)   # aval de Gobierno
         ngob = sum(1 for c in cols if (estado_gob(c.get("estado_gobierno")) or "pendiente") in bloquea)
         if ngob:
             pend.append(f"{ngob} columnas pendientes de Gobierno en {maestra}_columnas.csv (filtrar estado_gobierno = "
-                        + ("distinto de aprobado)" if APROBACION_TOTAL else "pendiente / en revisión)"))
+                        + ("distinto de aprobado)" if APROBACION_TOTAL else "pendiente)"))
         ndesc = sum(1 for c in cols if not filled(c.get("descripcion")))
         if ndesc:
             pend.append(f"descripción de {ndesc} columnas en {maestra}_columnas.csv")
@@ -2378,7 +2535,8 @@ def paso_render(a, maestra, propuestas, estado_conn):
             fp.write_text(txt, encoding="utf-8", newline="\n")
         for k, v in usos_t.items():
             usos_tot[k] |= v
-        resumen.append({"tabla": key, "nom": renombrar(key), "estado": "BORRADOR" if pend else "LISTO", "pend": pend,
+        resumen.append({"tabla": key, "nom": renombrar(key), "estado": "BORRADOR" if pend else ("LISTO PRD" if prd else "LISTO"),
+                        "pend": pend, "prd": prd,
                         "dl1": estado_conn.get(key, {}).get("dl1", "-"),
                         "archivos": [fp.relative_to(out_root).as_posix() for fp, _ in files],
                         "usos": sorted(set(usos_t) - {PEND}),
@@ -2454,7 +2612,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
         if refs & dbt_vacias:
             r["pend"].append(f"vars dbt sin valor: {', '.join(sorted(refs & dbt_vacias))} (completar en "
                              "out/models/dbt_project.yml)")
-        r["estado"] = "BORRADOR" if r["pend"] else "LISTO"
+        r["estado"] = "BORRADOR" if r["pend"] else ("LISTO PRD" if r.get("prd") else "LISTO")
     est_t = {r["tabla"]: r["estado"] for r in resumen}                 # estado final de cada tabla -> tablas.csv
     filas = leer_tablas(R["tablas"])
     for f in filas:
@@ -3355,7 +3513,7 @@ def seccion_renombre(maestra, resumen, ren):
 
 
 def escribir_estado(maestra, R, resumen, propuestas, envs, notas_src, pt_dbt, dbt_nuevas=None, conservados=(), ren=None, prueba=None):
-    listos = [r for r in resumen if r["estado"] == "LISTO"]
+    listos = [r for r in resumen if r["estado"] in LISTOS]
     nom_ = nombre_sis(maestra)
     L = [f"# Estado {nom_} · {date.today().isoformat()} · gen_ingestas v{VERSION}", "",
          f"Tablas: {len(resumen)} · listas: {len(listos)} · borrador: {sum(r['estado'] == 'BORRADOR' for r in resumen)} · "
@@ -3423,8 +3581,9 @@ def escribir_estado(maestra, R, resumen, propuestas, envs, notas_src, pt_dbt, db
     L += seccion_renombre(maestra, resumen, ren)
     L += seccion_prueba(maestra, prueba)
     L += ["", "## Siguiente paso",
-          f"1. Gobierno trabaja `in/{maestra}_columnas.csv`: filtrar `estado_gobierno` = pendiente / en revisión, definir "
-          f"`policy_tag` y pasar la columna a `aprobado` (responsable, ticket y observaciones se conservan); columnas "
+          f"1. Columnas `pendiente` en `in/{maestra}_columnas.csv`: definir `policy_tag` y pasar a `dev`; el aval de "
+          f"Gobierno (`aprobado`, tabla LISTO PRD) llega con su archivo `in/{maestra}_gobierno.csv` (hoja Metadata Data "
+          f"exportada a CSV): el script aplica tag y descripción; columnas "
           f"`{NUEVA}`: confirmar inclusión (`incluir` = no para excluir) y policy tag.",
           f"2. Completar en `in/{maestra}_tablas.csv` / `_columnas.csv` lo que indique la tabla.",
           "3. Llaves y vars PENDIENTE: completar el valor en `out/…/co/variables.yaml` y `out/models/dbt_project.yml` "
@@ -3545,7 +3704,7 @@ def cron_prueba(schedules, minutos_antes=None):
 
 def _prueba_en_copia(info):
     """La prueba va en copiar_a_repos.sh solo si su tabla base quedó LISTO (sus llaves son un subconjunto de las de la base)."""
-    return bool(info) and info.get("estado") == "generada" and info.get("est_tabla") == "LISTO"
+    return bool(info) and info.get("estado") == "generada" and info.get("est_tabla") in LISTOS
 
 def escribir_prueba(a, maestra, out_root, candidatas, resumen, editados=None, manifiesto=None):
     """Genera out/<sis>/out/artifacts/co/data_source/<nom>/all_tables/<nom>_all_tables.yaml (el árbol principal: sale con
@@ -3559,7 +3718,7 @@ def escribir_prueba(a, maestra, out_root, candidatas, resumen, editados=None, ma
     if not candidatas:
         return {"estado": "sin_yaml"}
     estado = {r["tabla"]: r["estado"] for r in resumen}
-    t, y = next((c for c in candidatas if estado.get(f"{c[0]['sistema']}_{c[0]['tabla']}") == "LISTO"), candidatas[0])
+    t, y = next((c for c in candidatas if estado.get(f"{c[0]['sistema']}_{c[0]['tabla']}") in LISTOS), candidatas[0])
     scheds = [c[0].get("scheduling") for c in candidatas]
     sched, primera = cron_prueba(scheds), primera_extraccion(scheds)
     forzado = bool((PRUEBA_SCHEDULING or "").strip())
@@ -3639,7 +3798,7 @@ def escribir_copia(a, maestra, out_root, resumen, prueba=None):
     (variables.yaml, dbt_project.yml, __sources.yml). El generador no lo ejecuta: lo corre el usuario cuando decide.
     Se niega a copiar si artifacts o data-models están en una rama protegida o sin rama."""
     rel = lambda r: Path(os.path.relpath(r, out_root)).as_posix()
-    listos = [r for r in resumen if r["estado"] == "LISTO"]
+    listos = [r for r in resumen if r["estado"] in LISTOS]
     arch = [x for r in listos for x in r["archivos"]]
     prueba_ok = bool(listos) and _prueba_en_copia(prueba)
     compartidos = [x for x in ("artifacts/co/variables.yaml", "models/dbt_project.yml") if (out_root / x).exists()]
@@ -3852,7 +4011,8 @@ def procesar(a, maestra):
     with contextlib.redirect_stdout(io.StringIO()):
         cmd_scan(a)                                               # 3. re-scan con conexión resuelta (idempotente)
         resumen = paso_render(a, maestra, propuestas, estado_conn)  # 4. out/ + variables + estado
-    print(f"  resultado: {sum(r['estado'] == 'LISTO' for r in resumen)} listas · "
+    print(f"  resultado: {sum(r['estado'] == 'LISTO PRD' for r in resumen)} con aval de Gobierno (LISTO PRD) · "
+          f"{sum(r['estado'] == 'LISTO' for r in resumen)} listas para dev · "
           f"{sum(r['estado'] == 'BORRADOR' for r in resumen)} borrador · "
           f"{sum(r['estado'] == 'SIN FUENTE' for r in resumen)} sin fuente → out/{maestra}/out/ESTADO.md")
     print(f"  copia a la rama de trabajo (cuando decidas): bash out/{maestra}/out/copiar_a_repos.sh")

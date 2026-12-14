@@ -47,10 +47,12 @@ solo_marca() {
   echo "$(basename "$R"): $n archivos con cambio solo de fecha/fin de línea revertidos"
 }
 # filas de la tabla principal de ESTADO.md (la de estrategia de carga repite los nombres de tabla)
-FILA_EST='\| (LISTO|BORRADOR|SIN FUENTE) \|'
+# v6.10: LISTO PRD = lista con aval de Gobierno (todas sus columnas `aprobado`); LISTO = lista para dev
+FILA_EST='\| (LISTO PRD|LISTO|BORRADOR|SIN FUENTE) \|'
 estado() { grep -E "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" | cut -c1-260 || true; }
-contar() { listos=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO \|" "$OUT/ESTADO.md" || true)
-           total=$(grep -cE "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" || true); }
+contar() { listos=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO( PRD)? \|" "$OUT/ESTADO.md" || true)
+           total=$(grep -cE "^\| ${NOM}_[^|]*${FILA_EST}" "$OUT/ESTADO.md" || true)
+           prd=$(grep -cE "^\| ${NOM}_[^|]*\| LISTO PRD \|" "$OUT/ESTADO.md" || true); }
 
 # ---------------------------------------------------------------- 1. ramas desde co-prd
 paso1() {
@@ -81,7 +83,9 @@ paso3() {
   cat <<EOF
 Completar a mano (se conservan entre corridas):
   - $SCRIPTS/out/$SIS/in/${SIS}_tablas.csv    ticket, estrategia, llaves (conexion/owner_db/usuario/password = llaves del sistema)
-  - $SCRIPTS/out/$SIS/in/${SIS}_columnas.csv  policy_tag, estado_gobierno = aprobado, descripcion
+  - $SCRIPTS/out/$SIS/in/${SIS}_columnas.csv  policy_tag y descripcion de las columnas pendiente -> estado_gobierno = dev
+  - $SCRIPTS/out/$SIS/in/${SIS}_gobierno.csv  (opcional) hoja Metadata Data del archivo de productivizacion, exportada a CSV:
+                                             aplica tag y descripcion de Gobierno (aprobado) -> tablas LISTO PRD
   - $OUT/artifacts/co/variables.yaml          valores de las llaves ${NOM^^}_* (dev y prd)
   - YAML de out/: consulta (expresiones AS y WHERE de DL 1.0) si aplica
 EOF
@@ -93,10 +97,10 @@ EOF
       "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c || true
     contar
     if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
-      echo; read -r -p ">> Todas LISTO ($listos de $total). ¿Continuar al paso 4? [Enter = sí · n = seguir regenerando · q = salir] " r
+      echo; read -r -p ">> Todas LISTO ($listos de $total; con aval de Gobierno para prd: $prd). ¿Continuar al paso 4? [Enter = sí · n = seguir regenerando · q = salir] " r
       case "$r" in q) exit 0;; n) continue;; *) return 0;; esac
     fi
-    echo "LISTO $listos de $total: completar los pendientes de ESTADO.md y regenerar"
+    echo "LISTO $listos de $total (LISTO PRD: $prd): completar los pendientes de ESTADO.md y regenerar"
   done
 }
 
@@ -105,7 +109,7 @@ paso4() {
   titulo 4 "copiar out/ a $RAMA"
   for R in "$A" "$M"; do [ "$(git -C "$R" branch --show-current)" = "$RAMA" ] || { echo "ERROR: $R no está en $RAMA"; exit 1; }; done
   contar
-  echo "tablas LISTO: $listos de $total"
+  echo "tablas LISTO: $listos de $total (LISTO PRD, con aval de Gobierno: $prd)"
   if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
     pausa "bash copiar_a_repos.sh (tablas + variables.yaml + dbt_project.yml + __sources.yml)" && bash "$OUT/copiar_a_repos.sh"
   else
@@ -197,7 +201,7 @@ paso8() {
       && git -C "$R" push -qu origin "$RAMA_DEV" && git -C "$R" log --oneline -1
   done
   echo; echo "Siguiente: PR $RAMA_DEV -> co-dev (ambos repos), deploy y validación (landing, fechas, std)."
-  echo "Después: PR $RAMA -> co-prd (L-J antes de 2 p. m.) y limpieza de ramas tras el merge."
+  echo "Después: PR $RAMA -> co-prd (L-J antes de 2 p. m.; solo tablas LISTO PRD = aval de Gobierno) y limpieza de ramas tras el merge."
 }
 
 for n in 1 2 3 4 5 6 7 8; do [ "$n" -ge "$DESDE" ] && "paso$n"; done
