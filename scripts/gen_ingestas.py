@@ -26,7 +26,9 @@ scripts/
 
 Por sistema: scan (columnas DL 1.0 + DDL, tipos, policy tags, estado_gobierno) → conexión DL 1.0 (rama productiva)
 → render. Idempotente: conserva lo editado a mano y lo resuelto por gobierno. Una tabla queda LISTO (puede ir a dev) cuando
-no le queda nada POR_CONFIRMAR, ninguna columna incluida en `pendiente` y sus llaves existen en los ambientes de desarrollo y producción del variables.yaml de la rama de trabajo; queda LISTO PRD (aval para producción) cuando además todas sus columnas incluidas están `aprobado` por Gobierno.
+no le queda nada POR_CONFIRMAR, ninguna columna incluida en `pendiente` y sus llaves existen en los ambientes de desarrollo y
+producción del variables.yaml de la rama de trabajo; queda LISTO PRD (aval para producción) cuando además todas sus columnas
+incluidas están `aprobado` por Gobierno.
 Repos: por defecto ../../<repos_raiz> de in/cliente.yaml (o --repos / DL2_REPOS). Nunca se escriben.
 """
 import argparse, contextlib, copy, csv, hashlib, io, json, os, re, shutil, subprocess, sys, unicodedata
@@ -35,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.10", "v1", "dl2-gen"   # v6.10 (14-dic-2026): archivo de Gobierno y estados pendiente | dev | aprobado
+VERSION, GEN, MARCA = "6.11", "v1", "dl2-gen"   # v6.11 (15-dic-2026): filtro/expresiones DL 2.0, dominio nuevo en dbt_project, prueba vigente, aviso lista
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -57,7 +59,7 @@ CLIENTE_DEFECTO = {
     "palabras_vacias_extra": [],   # opcional: palabras adicionales que el clasificador ignora
     "sistema_nombre": {},          # opcional: {codigo_sistema: nombre DL 2.0}; todo lo emitido (carpetas, llaves, recursos, modelos) usa el nombre
     "nombres_anteriores": {},      # opcional: {codigo_sistema: [nombres de recurso usados antes]} para migrar valores de buckets/dataset
-    "aprobacion_total": False,     # True: solo `aprobado` pasa a LISTO (con False, `dev` también pasa)
+    "aprobacion_total": False,     # True: solo `aprobado` (Gobierno) pasa a LISTO; con False, `dev` también pasa
     "umbral_borrado": 0.2,         # CDC: fracción de borrados sobre lo vigente a partir de la cual el modelo aborta
     "prefijo_dag": "xx_",
     "csv_encoding": "",            # v6.8.5: csv.encoding del extractor JDBC; vacío = no se emite (default del extractor)          # prefijo del id del DAG de extracción en Composer: <prefijo><sistema>_<tabla>-extraction
@@ -106,6 +108,7 @@ TABLAS = [
     ("extractor", "scan", "jdbc"), ("conexion", "manual", PEND), ("owner_db", "manual", PEND),
     ("usuario", "manual", PEND), ("password", "manual", PEND), ("tabla_fuente", "scan", ""),
     ("estrategia", "manual", PEND), ("llave_unica", "manual", PEND), ("columna_control", "manual", ""),
+    ("filtro", "manual", ""),
     ("ventana_dias", "manual", "3"), ("scheduling", "scan", "35 06 * * *"),
     ("raw_table", "scan", ""), ("dbt_model", "scan", ""),
     ("periodicidad", "manual", "daily"), ("available_time", "manual", "0900"), ("permanence", "manual", "3y"),
@@ -143,7 +146,7 @@ NOTA_RENOMBRE = "# renombrado (TL 20-nov): confirmar que el recurso existe"
 UMBRAL_BORRADO = float(CLI["umbral_borrado"])
 ESTRATEGIAS = {"snapshot": "snapshot", "completa": "snapshot", "full": "snapshot", "incremental": "incremental",
                "cdc_hash": "cdc_hash", "cdc": "cdc_hash", "hash": "cdc_hash"}
-NUEVAS_CARGA = {"estrategia", "estrategia_sugerida", "columna_control", "ventana_dias"}   # validación propia (no genérica)
+NUEVAS_CARGA = {"estrategia", "estrategia_sugerida", "columna_control", "ventana_dias", "filtro"}   # validación propia (no genérica)
 MODIFICACION = re.compile(r"(FEC|FCH|FECHA|DATE|DT).*(MOD|ACT|UPD|ULT|CAMB|AUD)|(MOD|ACT|UPD|ULT|CAMB|AUD).*"
                           r"(FEC|FCH|FECHA|DATE|DT)|LAST_UPD|UPDATED_AT", re.I)
 FECHA_INFO = "$FECHA_INFORMACION"
@@ -512,9 +515,9 @@ def resolver_dominio(t, models):
             t["subdominio"] = sub["subdomain_sharing_dataset"]
         elif filled(s_in):
             out.append(f"subdominio '{s_in}' no pertenece al dominio {doms[0]['domain']} en la taxonomía oficial")
-        if not dominio_declarado(models, t['dominio']):
-            out.append(f"std_{t['dominio']} (oficial) sin carpeta en data-models: dominio nuevo, requiere dataset, "
-                       "__sources.yml y models: en dbt_project.yml (coordinar con TL)")
+        # v6.11: dominio oficial sin carpeta ni models: en dbt_project.yml -> no bloquea: el generador agrega el bloque
+        # models: std_<dom> a out/models/dbt_project.yml (dbt crea el dataset con +schema) y el __sources.yml de la carpeta
+        t["_dom_nuevo"] = not dominio_declarado(models, t['dominio'])
     return out
 
 def label_safe(v):
@@ -952,6 +955,64 @@ def col_alias(x):
     m = re.match(r"(?s)(.+?)\s+AS\s+([\w$#]+)$", x.strip(), re.I)
     return (m.group(2), m.group(1).strip()) if m else (x.strip(), "")
 
+def partes_sql(q):
+    """v6.11: SELECT ... FROM ... [WHERE ...] [GROUP|ORDER BY ...] -> {'select': lista, 'where': condición} cortando solo en
+    palabras clave de nivel 0 (fuera de paréntesis y comillas)."""
+    q = str(q or "")
+    marcas, depth, quote, i = [], 0, None, 0
+    while i < len(q):
+        ch = q[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif depth == 0 and (i == 0 or not (q[i - 1].isalnum() or q[i - 1] == "_")):
+            m = re.match(r"(SELECT|FROM|WHERE|GROUP\s+BY|ORDER\s+BY)\b", q[i:], re.I)
+            if m:
+                marcas.append((re.sub(r"\s+", " ", m.group(1).upper()), i, i + len(m.group(0))))
+                i += len(m.group(0))
+                continue
+        i += 1
+    out = {"select": "", "where": ""}
+    for n, (k, _, fin) in enumerate(marcas):
+        hasta = marcas[n + 1][1] if n + 1 < len(marcas) else len(q)
+        if k == "SELECT" and not out["select"]:
+            out["select"] = q[fin:hasta].strip()
+        elif k == "WHERE" and not out["where"]:
+            out["where"] = " ".join(q[fin:hasta].split())
+    return out
+
+def consulta_dl2(artifacts, sis_dl2, tabla, hit=None):
+    """v6.11: consulta de la ingesta DL 2.0 de la tabla: archivo de la rama de trabajo; si no está (la rama nace de la
+    productiva), la de origin/<rama dev> y luego origin/<rama prd>, sin checkout. -> (consulta, origen) o ('', '')."""
+    rel = (hit or {}).get("yaml") or f"co/data_source/{sis_dl2}/{tabla}/{sis_dl2}_{tabla}.yaml"
+    textos = []
+    f = Path(artifacts) / rel
+    if f.exists():
+        textos.append((f.read_text(encoding="utf-8", errors="replace"), "rama de trabajo"))
+    else:
+        for rama in (ENV_DEV, ENV_PRD):
+            r = subprocess.run(["git", "-C", str(artifacts), "show", f"origin/{rama}:{rel}"], capture_output=True)
+            if r.returncode == 0:
+                textos.append((r.stdout.decode("utf-8", "replace"), f"origin/{rama}"))
+                break
+    for texto, origen in textos:
+        try:
+            doc = yaml.safe_load(texto) or {}
+        except yaml.YAMLError:
+            continue
+        q = get(doc, "extractor.query_string", "") or ""
+        for e in (get(doc, "extractor.env", []) or []):
+            if isinstance(e, dict) and e.get("key") == "source.query_string":
+                q = e.get("value") or q
+        if q:
+            return str(q), origen
+    return "", ""
+
 def index_v1(ingdfw):
     idx = {}
     for c in sorted(Path(ingdfw).rglob("cookiecutter.json")):
@@ -1346,6 +1407,7 @@ def aprendidas(cpath):
     return idx
 
 
+
 # ----------------------------------------------------------------------------- scan
 def cmd_scan(a):
     repos(a)
@@ -1397,6 +1459,13 @@ def cmd_scan(a):
         lee_ods = bool(hit and hit["lee_ods"])
         src1 = (hits1 or origen_v1 or [{}])[0]
         caso = ("B" if lee_ods else "A") if hit else ("C" if hits1 or origen_v1 else "D")
+        # v6.11: expresiones (AS) y filtro (WHERE) de la consulta DL 2.0 vigente (ajustada a mano) -> columnas.csv / filtro
+        q2, q2_origen = consulta_dl2(a.artifacts, nombre_sis(sistema), tabla, hit)
+        p2 = partes_sql(q2)
+        ex2 = {col_alias(x)[0].upper(): col_alias(x)[1] for x in split_cols(p2["select"]) if col_alias(x)[1]}
+        if ex2:
+            src1 = {**src1, "exprs": {**src1.get("exprs", {}), **ex2}}
+        filtro_dl2 = p2["where"] if p2["where"] and FECHA_INFO not in p2["where"] else ""
         auto = {
             "caso": caso, "sistema": sistema, "tabla": tabla,
             "raw_table": tabla,                                            # v6.8.1: raw_table = tabla
@@ -1450,6 +1519,9 @@ def cmd_scan(a):
             origen.update({c: NUEVA for c in nuevas})
             nombres = [c for c in ddl_t["orden"]] + [c for c in nombres if c not in ddl_t["cols"]]
         vs = []
+        if not filled(r.get("filtro")) and filtro_dl2:
+            row["filtro"] = filtro_dl2
+            vs.append(f"filtro=DL 2.0 ({q2_origen})")
         if not filled(r.get("llave_unica")) and ddl_t.get("pk"):
             row["llave_unica"] = "|".join(ddl_t["pk"])
             vs.append("llave_unica=DDL")
@@ -2058,6 +2130,9 @@ def render_table(t, cols, a, out, ctx, rep, usos):
     names = [c["columna"] for c in cols]
     sel = [f"{c['expresion']} AS {c['columna']}" if c.get("expresion") else c["columna"] for c in cols]
     query = Lit("SELECT\n    " + ",\n    ".join(sel) + f"\nFROM {ref(t['owner_db'])}.{t['tabla_fuente']}\n")
+    filtro = (t.get("filtro") or "").strip()            # v6.11: WHERE propio de la tabla (tablas.csv, columna filtro)
+    if filled(filtro):
+        query = Lit(query + f"WHERE {filtro}\n")
     ef = t.get("_ef") or estrategia_efectiva(t, cols, t["sistema"])
     extra, pend_t = t.setdefault("_extra", []), t.setdefault("_pend", [])
     m0 = t["dbt_model"].split("|")[0]
@@ -2067,7 +2142,7 @@ def render_table(t, cols, a, out, ctx, rep, usos):
     if ef["est"] == "incremental":                  # solo la ventana de días hacia atrás desde la fecha de información
         cc = next(c for c in cols if c["columna"].upper() == ef["control"].upper())
         fecha, aviso = expr_ventana(t["tecnologia"], ef["ventana"])
-        query = Lit(query + f"WHERE {cc.get('expresion') or cc['columna']} >= {fecha}\n")
+        query = Lit(query + f"{'AND' if filled(filtro) else 'WHERE'} {cc.get('expresion') or cc['columna']} >= {fecha}\n")
         if aviso:
             extra.append(aviso)
         if not usa_fecha_informacion(a.artifacts):
@@ -2458,6 +2533,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
     manifiesto, conservados = {}, []
     cipher_sis = False                                # v6.8: ¿alguna tabla del sistema es cipher?
     usos_tot, resumen, fuentes = defaultdict(set), [], defaultdict(list)
+    dominios_nuevos = set()                       # v6.11: std_<dom> oficiales sin declarar en data-models
     candidatas_prueba = []                            # [(tabla, dict YAML)] de las tablas con YAML, en el orden de la lista (v6.7)
     for t in tablas:
         t = {k: (t.get(k) or d) for k, _, d in FILA}
@@ -2475,6 +2551,11 @@ def paso_render(a, maestra, propuestas, estado_conn):
                 if (c.get("incluir") or "sí").lower() != "no"]
         rep_t, usos_t = [], defaultdict(set)
         t["_ef"], t["_extra"], t["_pend"] = estrategia_efectiva(t, cols, maestra), [], []
+        if t.get("_dom_nuevo"):                                         # v6.11: no bloquea; se agrega a dbt_project.yml
+            dominios_nuevos.add(t["dominio"])
+            t["_extra"].append(f"std_{t['dominio']} es dominio nuevo en data-models: out/models/dbt_project.yml trae models: "
+                               f"std_{t['dominio']} (+schema: dbt crea el dataset) y la var STD_{t['dominio'].upper()}; "
+                               "revisar el bloque en el git diff")
         ev = t.get("evidencia_dl2") or ""
         if "nombres existentes distintos" in ev:                       # v6.8.1: aviso, no bloquea
             t["_extra"].append("AVISO ingesta DL 2.0 existente " + ev)
@@ -2597,7 +2678,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
         for e in ("dev", "prd"):
             if not d[e] and previo_dbt.get(e, {}).get(k):
                 d[e], d["origen"] = str(previo_dbt[e][k]), "valor manual (out/dbt_project.yml)"
-    notas_src += escribir_dbt_vars(a, out_root, dbt_nuevas, nom_sis, a.ren)
+    notas_src += escribir_dbt_vars(a, out_root, dbt_nuevas, nom_sis, a.ren, dominios=sorted(dominios_nuevos))
     con_valor = lambda k, e: envs.get(e, {}).get(k) not in (None, "") or bool(propuestas[e].get(k, ("", ""))[0])
     dbt_vacias = {k for k, d in dbt_nuevas.items() if not (d["dev"] and d["prd"])}
     for r in resumen:                                 # llaves y vars sin valor en los archivos finales de out/
@@ -3392,9 +3473,38 @@ def fusionar_dbt(texto, faltan, titulo, solo_con_valor=False, ordenado=True):
     return "\n".join(lines) + "\n", ""
 
 
-def escribir_dbt_vars(a, out_root, faltan, titulo, info=None):
+def agregar_dominios_dbt(texto, dominios):
+    """v6.11: agrega bajo `models: <proyecto>:` un bloque std_<dom> por dominio nuevo, copiando la forma del último bloque
+    std_* existente (+schema, +materialized, +persist_docs…) con el nombre cambiado y la marca dl2-gen en la primera línea.
+    No reformatea nada más. -> (texto, notas)"""
+    lines, notas = texto.splitlines(), []
+    im = next((i for i, l in enumerate(lines) if re.match(r"^models:\s*(#.*)?$", l)), None)
+    if im is None:
+        return texto, [f"dbt_project.yml sin bloque models: agregar a mano std_{d}" for d in dominios]
+    fm = fin_bloque(lines, im)
+    std = [i for i in range(im + 1, fm) if re.match(r"^\s+std_[a-z0-9_]+:\s*(#.*)?$", lines[i])]
+    if not std:
+        return texto, [f"dbt_project.yml sin bloques std_* bajo models: agregar a mano std_{d}" for d in dominios]
+    for d in dominios:
+        if any(re.match(rf"^\s+std_{re.escape(d)}:\s*(#.*)?$", lines[i]) for i in range(im + 1, fin_bloque(lines, im))):
+            continue
+        fm = fin_bloque(lines, im)
+        std = [i for i in range(im + 1, fm) if re.match(r"^\s+std_[a-z0-9_]+:\s*(#.*)?$", lines[i])]
+        ult = std[-1]
+        fu = fin_bloque(lines, ult)
+        while fu > ult + 1 and not lines[fu - 1].strip():     # sin líneas en blanco finales
+            fu -= 1
+        viejo = re.match(r"^\s+(std_[a-z0-9_]+):", lines[ult]).group(1)
+        bloque = [l.replace(viejo, f"std_{d}") for l in lines[ult:fu]]
+        bloque[0] = bloque[0].split("#")[0].rstrip() + f"   # {MARCA_VAR} · dominio nuevo"
+        lines[fu:fu] = bloque
+    return "\n".join(lines) + "\n", notas
+
+
+def escribir_dbt_vars(a, out_root, faltan, titulo, info=None, dominios=()):
     """out/models/dbt_project.yml: dbt_project.yml de la rama con las vars renombradas en sitio + vars faltantes
-    (pendientes vacías y marcadas). Sin vars faltantes ni renombres no se escribe copia."""
+    (pendientes vacías y marcadas) + v6.11 bloques models: std_<dom> de dominios nuevos (con su var STD_<DOM>).
+    Sin vars faltantes, renombres ni dominios nuevos no se escribe copia."""
     src = Path(a.models) / "dbt_project.yml"
     if not src.exists():
         return []
@@ -3403,6 +3513,17 @@ def escribir_dbt_vars(a, out_root, faltan, titulo, info=None):
     notas_r = []
     if info is not None:
         texto, notas_r = renombrar_dbt(texto, info)
+    if dominios:
+        texto, nd = agregar_dominios_dbt(texto, dominios)
+        notas_r += nd
+        try:
+            vals = {str(v) for v in ((yaml.safe_load(texto) or {}).get("vars") or {}).values() if not isinstance(v, dict)}
+        except yaml.YAMLError:
+            vals = set(re.findall(r"std_[a-z0-9_]+", texto))
+        faltan = dict(faltan)
+        for d in dominios:
+            if f"std_{d}" not in vals:
+                faltan.setdefault(f"STD_{d.upper()}", {"dev": f"std_{d}", "prd": f"std_{d}", "origen": "dominio nuevo"})
     if not faltan and texto.rstrip("\n") == texto0.rstrip("\n"):
         return notas_r
     txt, nota = fusionar_dbt(texto, faltan, titulo, solo_con_valor=False) if faltan else (texto, "")
@@ -3521,6 +3642,8 @@ def escribir_estado(maestra, R, resumen, propuestas, envs, notas_src, pt_dbt, db
          "| Tabla | Estado | Conexión DL 1.0 | Pendiente |", "|---|---|---|---|"]
     for r in resumen:
         L.append(f"| {r.get('nom', r['tabla'])} | {r['estado']} | {r.get('dl1', '-')} | {'<br>'.join(r['pend'] + r.get('extra', [])) or '—'} |")
+    if AVISOS_LISTA.get(maestra):
+        L += ["", f"## Avisos de la lista maestra ({LISTA.name})", ""] + [f"- {x}" for x in AVISOS_LISTA[maestra]]
     carga = [r for r in resumen if r.get("carga")]
     if carga:
         L += ["", "## Estrategia de carga", "",
@@ -3605,8 +3728,28 @@ def escribir_estado(maestra, R, resumen, propuestas, envs, notas_src, pt_dbt, db
 PRUEBA_TAG = "prueba-conexion"                         # marca propia del YAML
 PRUEBA_REGEX = "n/a.*\\/.*.csv$"                       # nunca coincide: lnd-to-transformed no se dispara
 # tecnología -> (consulta mínima al diccionario del motor, columnas que declara el extractor cipher)
+# v6.11: Oracle = consulta vigente de las pruebas desplegadas (inventario del esquema del sistema: tamaño, estadísticas
+# y fecha de consulta); @@OWNER@@ se reemplaza por la llave del esquema de la tabla base ({<SIS>_OWNER_DB}). Los alias van
+# en inglés y son los mismos de `extractor.columns` (cipher).
+PRUEBA_ORACLE = """SELECT
+    t.owner,
+    t.table_name,
+    t.num_rows,
+    t.blocks,
+    t.avg_row_len,
+    ROUND(t.blocks * 8192 / 1048576, 2) AS size_mb_aprox,
+    TO_CHAR(t.last_analyzed, 'YYYY-MM-DD HH24:MI:SS') AS last_analyzed,
+    ROUND(SYSDATE - t.last_analyzed, 1) AS days_without_analyzing,
+    t.partitioned,
+    t.temporary,
+    TO_CHAR(SYSDATE, 'YYYY-MM-DD HH24:MI:SS') AS consult_date
+  FROM all_tables t
+  WHERE t.owner IN ('@@OWNER@@')
+  ORDER BY t.owner, t.table_name
+"""
 PRUEBA_SQL = {
-    "oracle": ("SELECT owner, table_name FROM ALL_TABLES WHERE ROWNUM <= 10", "owner,table_name"),
+    "oracle": (PRUEBA_ORACLE, "owner,table_name,num_rows,blocks,avg_row_len,size_mb_aprox,last_analyzed,"
+                              "days_without_analyzing,partitioned,temporary,consult_date"),
     "sqlserver": ("SELECT TOP 10 TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES", "TABLE_SCHEMA,TABLE_NAME"),
     "db2": ("SELECT TABSCHEMA, TABNAME FROM SYSCAT.TABLES FETCH FIRST 10 ROWS ONLY", "TABSCHEMA,TABNAME"),
 }
@@ -3627,6 +3770,11 @@ def yaml_prueba(y, t, scheduling=""):
     tec = (t.get("tecnologia") or "").strip().lower()
     consulta, columnas = PRUEBA_SQL.get(tec) or PRUEBA_SQL["oracle"]
     aviso = "" if tec in PRUEBA_SQL else f"tecnología '{tec or '-'}' sin consulta propia: se usó la de Oracle; confirmar"
+    if "@@OWNER@@" in consulta:
+        own = ref(t.get("owner_db"))
+        if not filled(own):
+            aviso = (aviso + "; " if aviso else "") + "owner_db de la tabla base sin llave: la consulta queda con PENDIENTE"
+        consulta = Lit(consulta.replace("@@OWNER@@", own or PEND))
     p = copy.deepcopy(y)
     if t["extractor"] == "cipher":
         put(p, "extractor.query_string", consulta)
@@ -3971,6 +4119,7 @@ def escribir_retiro(a, maestra, out_root, resumen):
 
 # ----------------------------------------------------------------------------- lista de trabajo
 BASE_LISTA = ["tabla_origen", "sistema_origen", "dominio", "subdominio"]
+AVISOS_LISTA = {}                       # v6.11: {sistema: [avisos de dominio/subdominio sobrescritos por la lista]}
 COLS_LISTA = BASE_LISTA + ["extractor"]   # extractor: cipher | jdbc (se lee en memoria, no se copia)
 # v6.8 (H1): encabezado de Excel (Tabla de origen ; Sistema de origen ; ... ; Extractor (JDBC | CIPHER)) -> nombres canónicos
 ALIAS_LISTA = {"tabla_de_origen": "tabla_origen", "sistema_de_origen": "sistema_origen", "extractor_jdbc_cipher": "extractor"}
@@ -3993,12 +4142,20 @@ def preparar_sistema(sis, filas_lista):
     R["in"].mkdir(parents=True, exist_ok=True)
     R["out"].mkdir(parents=True, exist_ok=True)
     prev = {r["tabla_origen"].upper(): r for r in leer_tablas(R["tablas"])}   # lee el formato anterior sin perder lo manual
-    filas = []
+    filas, avisos = [], []
     for b in filas_lista:
         r = dict(prev.get(b["tabla_origen"].upper(), {}))
+        for k in ("dominio", "subdominio"):          # v6.11: la lista manda; si <sis>_tablas.csv traía otro valor, se avisa
+            ant, nue = (r.get(k) or "").strip(), (b.get(k) or "").strip()
+            if ant and ant != PEND and norm(ant) != norm(nue):
+                avisos.append(f"{b['tabla_origen']}: {k} '{ant}' en {sis}_tablas.csv distinto a '{nue or 'vacío'}' en "
+                              f"{LISTA.name}: manda {LISTA.name} (corregir allá si el valor correcto es el de {sis}_tablas.csv)")
         r.update({k: b.get(k, "") for k in BASE_LISTA})
         filas.append(r)
     escribir_tablas(R["tablas"], filas)
+    AVISOS_LISTA[sis] = avisos
+    for x in avisos:
+        print(f"  AVISO lista maestra: {x}")
 
 
 def procesar(a, maestra):

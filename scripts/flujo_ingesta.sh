@@ -16,7 +16,7 @@
 #
 # Cada paso pide confirmación antes de ejecutarse y se detiene si algo falla. Nunca hace force push.
 # No muestra valores de variables.yaml (solo nombres de llaves). Mandato: revisar la salida de cada paso antes de seguir.
-# 15-dic-2026: paso 4 copia SOLO tablas LISTO (siempre vía copiar_a_repos.sh); paso 7 exige la feature en origin.
+# 15-dic-2026 (v6.11): paso 4 copia SOLO tablas LISTO (siempre vía copiar_a_repos.sh); paso 7 exige la feature en origin.
 set -euo pipefail
 
 SIS=${1:?sistema (código del generador)}; TICKET=${2:?ticket, ej. TICKET-123}; SUF=${3:?sufijo de rama, ej. ingesta-sistemax}
@@ -74,7 +74,7 @@ paso2() {
   titulo 2 "generador ($SIS)"
   echo "sha generador: $(sha256sum "$SCRIPTS/gen_ingestas.py" | cut -c1-16)"
   pausa "correr python gen_ingestas.py $SIS" || return 0
-  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|migración|resultado:|^\s+\[" || true)
+  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|migración|resultado:|AVISO lista maestra|^\s+\[" || true)
   estado
 }
 
@@ -93,7 +93,7 @@ EOF
   while :; do
     echo; read -r -p ">> [Enter = regenerar y ver estado · c = continuar al paso 4 · q = salir] " r
     case "$r" in q) exit 0;; c) return 0;; esac
-    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|resultado:" || true); estado
+    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|resultado:|AVISO lista maestra" || true); estado
     echo "llaves en los YAML:"; grep -hoE '\{[A-Z0-9_]+(CREDENTIALS|OWNER_DB|_HOST)\}|\{JDBC_[A-Z0-9_]+\}|csv.encoding' \
       "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c || true
     contar
