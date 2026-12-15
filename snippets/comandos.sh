@@ -1,22 +1,11 @@
-# Reemplazar antes de correrlo: <sis>, <tabla1..3> (llaves de columnas.csv: <sis>_<tabla>), <col_partition> / <col_carga>
-# (columnas calculadas en la extracción) y <col_origen_fecha> (columna de la fuente con el periodo AAAAMM).
-# Ejecutar desde scripts/. Completa `expresion` solo donde está vacía (no pisa lo editado). Sin .bak: hacerlo antes si hace falta.
+# Reemplazar antes de correrlo: <sis> y <patron_tabla> (parte del nombre de la tabla en columnas.csv).
+# Ejecutar desde scripts/. Solo lee: lista las columnas incluidas que aún no están `aprobado` por Gobierno
+# (tabla | columna | incluir | policy_tag | estado_gobierno | responsable | observaciones). Las observaciones pueden traer nombres reales: no pegarlas en el repo.
 python - <<'PYEOF'
 import csv
-p='out/<sis>/in/<sis>_columnas.csv'
-E={'<col_partition>':"TO_CHAR(LAST_DAY(TO_DATE(<col_origen_fecha>,'YYYYMM')),'YYYY-MM-DD')",
-   '<col_carga>':"TO_CHAR(SYSDATE,'YYYY-MM-DD')"}
-T={'<tabla1>','<tabla2>','<tabla3>'}
-with open(p,encoding='utf-8-sig',newline='') as f: r=list(csv.DictReader(f,delimiter=';')); h=list(r[0].keys())
-n=0
+r=list(csv.DictReader(open('out/<sis>/in/<sis>_columnas.csv',encoding='utf-8-sig'),delimiter=';'))
+k=[c for c in ('tabla','columna','incluir','policy_tag','estado_gobierno','responsable','observaciones') if c in r[0]]
 for x in r:
-    if x['tabla'] in T and x['columna'] in E and not x['expresion']:
-        x['expresion']=E[x['columna']]; n+=1
-with open(p,'w',encoding='utf-8',newline='') as f:
-    w=csv.DictWriter(f,fieldnames=h,delimiter=';',lineterminator='\n'); w.writeheader(); w.writerows(r)
-print('actualizadas',n)
+    if '<patron_tabla>' in x['tabla'] and x.get('incluir')!='no' and x.get('estado_gobierno')!='aprobado':
+        print(' | '.join(x[c] for c in k))
 PYEOF
-# regenerar y revisar: Gobierno, resultado, catálogo; columnas inexistentes en la fuente; pendientes de Gobierno / tag fuera del catálogo
-python gen_ingestas.py <sis> 2>&1 | grep -E "Gobierno \(|resultado:|catálogo:"
-grep -oE "no existen en la fuente: [^(]*" out/<sis>/out/ESTADO.md
-grep -oE "columnas pendientes de Gobierno[^<|]*|fuera del catálogo en [0-9]+ columnas" out/<sis>/out/ESTADO.md
