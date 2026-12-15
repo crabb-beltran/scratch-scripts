@@ -1,13 +1,22 @@
-# Reemplazar antes de correrlo: <sis> (código de entrada del generador)
-# Ejecutar desde la carpeta scripts/ (donde está gen_ingestas.py)
-
-# 1) huella de la copia local (ignora CR, espacios finales y líneas vacías) + número de líneas
-python -c "
-import hashlib
-t=open('gen_ingestas.py',encoding='utf-8-sig').read().replace('\r','')
-n='\n'.join(l.rstrip() for l in t.split('\n') if l.strip())
-print(hashlib.sha256(n.encode()).hexdigest()[:16], len(t.splitlines()))
-"
-
-# 2) corrida del generador mostrando solo las líneas de Gobierno / migración v6.10 / catálogo
-python gen_ingestas.py <sis> 2>&1 | grep -E "Gobierno \(|migración v6.10|catálogo:"
+# Reemplazar antes de correrlo: <sis> (código del generador), <tabla1..3> (llaves de columnas.csv: <sis>_<tabla>),
+# <col_partition> / <col_carga> (columnas calculadas en la extracción) y <col_origen_fecha> (columna de la fuente AAAAMM)
+# Ejecutar desde scripts/. Completa `expresion` solo donde está vacía (no pisa lo editado) y deja .bak.
+cp out/<sis>/in/<sis>_columnas.csv out/<sis>/in/<sis>_columnas.csv.bak
+python - <<'PYEOF'
+import csv
+p='out/<sis>/in/<sis>_columnas.csv'
+E={'<col_partition>':"TO_CHAR(LAST_DAY(TO_DATE(<col_origen_fecha>,'YYYYMM')),'YYYY-MM-DD')",
+   '<col_carga>':"TO_CHAR(SYSDATE,'YYYY-MM-DD')"}
+T={'<tabla1>','<tabla2>','<tabla3>'}
+with open(p,encoding='utf-8-sig',newline='') as f: r=list(csv.DictReader(f,delimiter=';')); h=r and list(r[0].keys())
+n=0
+for x in r:
+    if x['tabla'] in T and x['columna'] in E and not x['expresion']:
+        x['expresion']=E[x['columna']]; n+=1
+with open(p,'w',encoding='utf-8',newline='') as f:
+    w=csv.DictWriter(f,fieldnames=h,delimiter=';',lineterminator='\n'); w.writeheader(); w.writerows(r)
+print('actualizadas',n)
+PYEOF
+# verificación: tabla, columna y expresión (campos 1, 3 y 6)
+grep -E ';(<col_partition>|<col_carga>);' out/<sis>/in/<sis>_columnas.csv | cut -d';' -f1,3,6
+head -2 out/<sis>/in/<sis>_ddl.csv
