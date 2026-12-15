@@ -1,6 +1,9 @@
-# Reemplazar antes de correrlo: <sis>, <TICKET>, <sufijo-rama>, <dbt-proyecto>, <dominio_viejo>, <tabla1..3>
-# Requiere las variables del flujo: SCRIPTS, REPOS, DIR_ARTIFACTS, DIR_MODELS, DBT_PROYECTO (ver cabecera de flujo_ingesta.sh).
-# Ejecutar desde scripts/. Salta al paso 7 (rama auxiliar -dev: merge de la feature, retiro de los modelos viejos y conflictos);
-# VIEJOS_MOD = rutas de data-models a retirar con `git rm` en la rama -dev (solo las que existan).
-VIEJOS_MOD="<dbt-proyecto>/models/std_<dominio_viejo>/<sis>_<tabla1> <dbt-proyecto>/models/std_<dominio_viejo>/<sis>_<tabla2> <dbt-proyecto>/models/std_<dominio_viejo>/<sis>_<tabla3>" \
-bash flujo_ingesta.sh <sis> <TICKET> <sufijo-rama> 7
+# Reemplazar antes de correrlo: <repo-artifacts>, <repo-models>, <rama-feature>, <dbt-proyecto>
+# Requiere $REPOS (carpeta que contiene los repos). Solo lee: por repo, rama actual, últimos 3 commits de la feature en origin
+# (o aviso si no está), cambios sin commit y dominios std_ existentes en data-models.
+for R in "$REPOS"/<repo-artifacts> "$REPOS"/<repo-models>; do
+  echo "== $(basename $R) · $(git -C $R branch --show-current)"
+  git -C $R log --oneline -3 origin/<rama-feature> 2>/dev/null || echo "feature NO está en origin"
+  git -C $R status -s | head -20
+done
+ls "$REPOS"/<repo-models>/<dbt-proyecto>/models/ | grep -i std_
