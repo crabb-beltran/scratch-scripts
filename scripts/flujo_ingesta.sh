@@ -16,6 +16,7 @@
 #
 # Cada paso pide confirmación antes de ejecutarse y se detiene si algo falla. Nunca hace force push.
 # No muestra valores de variables.yaml (solo nombres de llaves). Mandato: revisar la salida de cada paso antes de seguir.
+# 15-dic-2026: paso 4 copia SOLO tablas LISTO (siempre vía copiar_a_repos.sh); paso 7 exige la feature en origin.
 set -euo pipefail
 
 SIS=${1:?sistema (código del generador)}; TICKET=${2:?ticket, ej. TICKET-123}; SUF=${3:?sufijo de rama, ej. ingesta-sistemax}
@@ -73,7 +74,7 @@ paso2() {
   titulo 2 "generador ($SIS)"
   echo "sha generador: $(sha256sum "$SCRIPTS/gen_ingestas.py" | cut -c1-16)"
   pausa "correr python gen_ingestas.py $SIS" || return 0
-  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | tail -6)
+  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|migración|resultado:|^\s+\[" || true)
   estado
 }
 
@@ -82,8 +83,8 @@ paso3() {
   titulo 3 "completar pendientes y regenerar"
   cat <<EOF
 Completar a mano (se conservan entre corridas):
-  - $SCRIPTS/out/$SIS/in/${SIS}_tablas.csv    ticket, estrategia, llaves (conexion/owner_db/usuario/password = llaves del sistema)
-  - $SCRIPTS/out/$SIS/in/${SIS}_columnas.csv  policy_tag y descripcion de las columnas pendiente -> estado_gobierno = dev
+  - $SCRIPTS/out/$SIS/in/${SIS}_tablas.csv    ticket, estrategia, llaves, dominio/subdominio (conexion/owner_db/usuario/password = llaves del sistema)
+  - $SCRIPTS/out/$SIS/in/${SIS}_columnas.csv  policy_tag, descripcion y expresion de las columnas pendiente -> estado_gobierno = dev
   - $SCRIPTS/out/$SIS/in/${SIS}_gobierno.csv  (opcional) hoja Metadata Data del archivo de productivizacion, exportada a CSV:
                                              aplica tag y descripcion de Gobierno (aprobado) -> tablas LISTO PRD
   - $OUT/artifacts/co/variables.yaml          valores de las llaves ${NOM^^}_* (dev y prd)
@@ -92,7 +93,7 @@ EOF
   while :; do
     echo; read -r -p ">> [Enter = regenerar y ver estado · c = continuar al paso 4 · q = salir] " r
     case "$r" in q) exit 0;; c) return 0;; esac
-    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | tail -3); estado
+    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|resultado:" || true); estado
     echo "llaves en los YAML:"; grep -hoE '\{[A-Z0-9_]+(CREDENTIALS|OWNER_DB|_HOST)\}|\{JDBC_[A-Z0-9_]+\}|csv.encoding' \
       "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c || true
     contar
@@ -100,7 +101,7 @@ EOF
       echo; read -r -p ">> Todas LISTO ($listos de $total; con aval de Gobierno para prd: $prd). ¿Continuar al paso 4? [Enter = sí · n = seguir regenerando · q = salir] " r
       case "$r" in q) exit 0;; n) continue;; *) return 0;; esac
     fi
-    echo "LISTO $listos de $total (LISTO PRD: $prd): completar los pendientes de ESTADO.md y regenerar"
+    echo "LISTO $listos de $total (LISTO PRD: $prd): completar los pendientes de ESTADO.md y regenerar (c = seguir solo con las LISTO)"
   done
 }
 
@@ -110,27 +111,20 @@ paso4() {
   for R in "$A" "$M"; do [ "$(git -C "$R" branch --show-current)" = "$RAMA" ] || { echo "ERROR: $R no está en $RAMA"; exit 1; }; done
   contar
   echo "tablas LISTO: $listos de $total (LISTO PRD, con aval de Gobierno: $prd)"
-  if [ "$listos" = "$total" ] && [ "$total" != "0" ]; then
-    pausa "bash copiar_a_repos.sh (tablas + variables.yaml + dbt_project.yml + __sources.yml)" && bash "$OUT/copiar_a_repos.sh"
-  else
-    echo "No todas están LISTO: copia manual de ingestas y modelos (NO copia variables.yaml ni dbt_project.yml: editarlos a mano en la rama)."
-    pausa "copiar co/data_source/$NOM y modelos de out/" || return 0
-    n_cp=0; n_igual=0      # copia solo archivos con cambios reales (ignora la marca dl2-gen con fecha y el fin de línea)
-    cpx() { if [ -f "$2" ] && diff -q --strip-trailing-cr <(grep -Ev '^(#|--) dl2-gen: ' "$1") <(grep -Ev '^(#|--) dl2-gen: ' "$2") >/dev/null
-            then n_igual=$((n_igual+1)); else mkdir -p "$(dirname "$2")" && cp "$1" "$2" && n_cp=$((n_cp+1)); fi; }
-    while IFS= read -r f; do cpx "$f" "$A/co/data_source/$NOM/${f#"$OUT/artifacts/co/data_source/$NOM/"}"; done \
-      < <(find "$OUT/artifacts/co/data_source/$NOM" -type f)
-    [ -d "$OUT/models/$DBT" ] && while IFS= read -r f; do cpx "$f" "$M/$DBT/${f#"$OUT/models/$DBT/"}"; done \
-      < <(find "$OUT/models/$DBT" -type f)
-    echo "copiados con cambios: $n_cp · sin cambios reales (no se tocan): $n_igual"
-    [ -f "$OUT/models/dbt_project.yml" ] && echo "AVISO: hay vars dbt nuevas en out/models/dbt_project.yml: llevarlas a mano"
+  if [ "$listos" = "0" ]; then
+    echo "Ninguna tabla LISTO: no hay nada que copiar. Volver al paso 3."; return 0
   fi
+  [ "$listos" = "$total" ] || echo "Copia parcial: solo las $listos tablas LISTO; las BORRADOR se quedan en out/."
+  # copiar_a_repos.sh filtra por estado LISTO y no pisa un all_tables del repo editado a mano (sin marca dl2-gen)
+  pausa "bash copiar_a_repos.sh (tablas LISTO + variables.yaml + dbt_project.yml + __sources.yml)" || return 0
+  bash "$OUT/copiar_a_repos.sh"
   PC="co/data_source/$NOM/all_tables/${NOM}_all_tables.yaml"
   if [ -f "$A/$PC" ] && ! grep -q "$PC" "$A/ci/checks/known_debt.txt"; then
     pausa "registrar la prueba de conexión en known_debt.txt" && echo "file:$PC  # $TICKET prueba de conexion" >> "$A/ci/checks/known_debt.txt"
   fi
   for R in "$A" "$M"; do solo_marca "$R"; done
   for R in "$A" "$M"; do echo "== $(basename "$R")"; git -C "$R" status -s; done
+  echo "Revisar: solo tablas LISTO, carpeta std_<dominio> correcta y all_tables sin cambios si ya estaba en co-prd."
 }
 
 # ---------------------------------------------------------------- 5. checks contra co-prd
@@ -166,8 +160,11 @@ paso7() {
   titulo 7 "rama auxiliar $RAMA_DEV desde co-dev"
   for R in "$A" "$M"; do
     limpio "$R"
-    pausa "$(basename "$R"): crear $RAMA_DEV, merge de $RAMA y retiro de lo viejo" || continue
     git -C "$R" fetch -q origin
+    # sin la feature en origin el merge no trae nada y el retiro de lo viejo dejaría co-dev sin los modelos
+    git -C "$R" rev-parse -q --verify "origin/$RAMA" >/dev/null \
+      || { echo "ERROR: origin/$RAMA no existe en $(basename "$R"): correr antes los pasos 4 a 6"; exit 1; }
+    pausa "$(basename "$R"): crear $RAMA_DEV, merge de $RAMA y retiro de lo viejo" || continue
     git -C "$R" switch -q -c "$RAMA_DEV" origin/co-dev --no-track 2>/dev/null || git -C "$R" switch -q "$RAMA_DEV"
     git -C "$R" merge --no-ff --no-commit "origin/$RAMA" 2>&1 | grep -iE 'conflict|automatic|already' || true
     VIEJOS=$([ "$R" = "$A" ] && echo "${VIEJOS_ART:-}" || echo "${VIEJOS_MOD:-}")
@@ -178,7 +175,7 @@ paso7() {
 
 Resolver a mano en VS Code (Accept Both y depurar):
   - co/variables.yaml: UN solo grupo # ${NOM^^} por bloque, valores de dev en co-dev
-  - dbt_project.yml / __sources.yml: vars y sources del sistema una sola vez
+  - dbt_project.yml / __sources.yml: vars y sources del sistema una sola vez (quitar las de VIEJOS_MOD del __sources.yml anterior)
   - known_debt.txt: conservar ambas líneas
 EOF
 }
