@@ -1,13 +1,13 @@
-# repo: <repo-artifacts> · rama de trabajo (la que integra co-prd)
-# Reemplazar antes de correrlo: <sis> (sistema cuya prueba de conexión se toma de prd)
-git fetch origin
-git merge origin/co-prd                 # deja los conflictos marcados
-# all_tables: la versión vigente es la de prd
-git checkout --theirs co/data_source/<sis>/all_tables/<sis>_all_tables.yaml
-# known_debt.txt y variables.yaml: UNIÓN a mano en VS Code (Accept Both),
-# conservando las entradas/llaves de la rama + las nuevas de prd; sin marcadores <<<<
-grep -n '^<<<<<<<\|^>>>>>>>' ci/checks/known_debt.txt co/variables.yaml ; echo "marcadores: $?"   # debe ser 1
-git add ci/checks/known_debt.txt co/variables.yaml co/data_source/<sis>/all_tables
-python ci/checks/run_checks.py --base origin/co-prd --checks keys,render,syntax,hardcoded,structure
-git commit                              # mensaje de merge por defecto
-git push
+# Reemplazar antes de correrlo: <sis> (código de entrada del generador)
+# Ejecutar desde la carpeta scripts/ (donde está gen_ingestas.py)
+
+# 1) huella de la copia local (ignora CR, espacios finales y líneas vacías) + número de líneas
+python -c "
+import hashlib
+t=open('gen_ingestas.py',encoding='utf-8-sig').read().replace('\r','')
+n='\n'.join(l.rstrip() for l in t.split('\n') if l.strip())
+print(hashlib.sha256(n.encode()).hexdigest()[:16], len(t.splitlines()))
+"
+
+# 2) corrida del generador mostrando solo las líneas de Gobierno / migración v6.10 / catálogo
+python gen_ingestas.py <sis> 2>&1 | grep -E "Gobierno \(|migración v6.10|catálogo:"
