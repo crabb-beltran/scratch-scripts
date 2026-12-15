@@ -13,6 +13,7 @@ Utilidades sueltas de soporte para el día a día.
 | `scripts/comparar_vars_dbt.py` | Compara `vars` de `dbt_project.yml` vs `<ref>` por **valor efectivo** por ambiente (`vars.ambientes.<env>[K]` → `vars[K]` → FALTA). Valida mover claves entre `vars` comunes y `ambientes`. Exit: 0 OK, 1 REVISAR (CAMBIA/QUITADA), 2 error. |
 | `scripts/llevar_vars_dbt.py` | Lleva a `dbt_project.yml` solo las vars indicadas, con ubicación (comunes / `ambientes.dev|prd`) y valores de otra versión (p. ej. `co-dev`). Escribe a un archivo de salida, no toca el objetivo. Valida que el resto de vars no cambie. Respeta CRLF/LF. Exit: 0 OK, 1 REVISAR. |
 | `scripts/comparar_ingestas.py` | Compara la **estructura** de dos YAML de ingesta (uno que funciona vs uno generado), de una rama (`<ref>:<ruta>`) o del archivo de trabajo (`WT:<ruta>`): rutas solo en uno, valores distintos y estilo de texto (EOL, comillas, listas sin indentar). No imprime valores literales, solo su longitud, salvo referencias `{LLAVE}` y campos de formato. |
+| `scripts/verificar_gen.py` | Compara `gen_ingestas.py` contra la huella v6.10 por bloque (def/class): lista bloques distintos, faltantes o sobrantes. Uso: `python verificar_gen.py [ruta]`. |
 
 ```bash
 # desde la raíz del repo a verificar
