@@ -1,7 +1,9 @@
-# Reemplazar antes de correrlo: <repo-artifacts>, <repo-models>, <sis>
-# Requiere $REPOS. Solo lee: cambios sin commit de los dos repos y el resumen (--stat, sin contenido) de la prueba de conexión
-# y de co/variables.yaml en artifacts.
-for R in "$REPOS"/<repo-artifacts> "$REPOS"/<repo-models>; do
-  echo "== $(basename $R)"; git -C $R status -s
-done
-git -C "$REPOS"/<repo-artifacts> diff --stat -- co/data_source/<sis>/all_tables co/variables.yaml
+# Reemplazar antes de correrlo: <sis>, <patron_tabla> (carpetas de ingesta que coinciden), <dominio> (std_<dominio> nuevo),
+# <col_partition> (alias calculado). Ejecutar desde scripts/ (verificar_gen.py y gen_ingestas.py en la misma carpeta).
+# Solo lee: verifica la huella v6.11 y revisa en out/ el filtro WHERE, el dominio agregado a dbt_project.yml, la columna
+# `filtro` de tablas.csv y la expresión del alias. Las consultas pueden traer nombres reales: no pegarlas en el repo.
+python verificar_gen.py gen_ingestas.py
+grep -n "WHERE" out/<sis>/out/artifacts/co/data_source/<sis>/<patron_tabla>*/*.yaml
+grep -n -A5 "std_<dominio>:" out/<sis>/out/models/dbt_project.yml
+grep -n "filtro" out/<sis>/in/<sis>_tablas.csv | head -2
+grep -n "AS <col_partition>" out/<sis>/out/artifacts/co/data_source/<sis>/<patron_tabla>*/*.yaml
