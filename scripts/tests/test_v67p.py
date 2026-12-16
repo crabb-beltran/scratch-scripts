@@ -310,7 +310,7 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         g.CLIENTE_YAML = orig
 check("5i constantes derivadas: PRUEBA_MINUTOS_ANTES=30, PRUEBA_SCHEDULING=''", (g.PRUEBA_MINUTOS_ANTES, g.PRUEBA_SCHEDULING) == (30, "") and isinstance(g.PRUEBA_MINUTOS_ANTES, int))
-check("5j VERSION 6.12", g.VERSION == "6.12")
+check("5j VERSION 6.12.1", g.VERSION == "6.12.1")
 
 
 # ------------------------------------------------------------------ 6. seccion_prueba
@@ -348,7 +348,7 @@ with tempfile.TemporaryDirectory() as tmp:
     R = {"estado": Path(tmp) / "ESTADO.md"}
     g.escribir_estado("zzz", R, [{"tabla": "zzz_t1", "estado": "LISTO", "pend": [], "extra": []}], {}, {g.ENV_DEV: {}, g.ENV_PRD: {}}, [], [], {}, (), None, info_l)
     md = R["estado"].read_text(encoding="utf-8")
-check("6j ESTADO completo: el punto de copiar_a_repos.sh menciona la prueba de conexión", "copiar_a_repos.sh` (solo tablas LISTO, la prueba de conexión" in md and "gen_ingestas v6.12" in md)
+check("6j ESTADO completo: el punto de copiar_a_repos.sh menciona la prueba de conexión", "copiar_a_repos.sh` (solo tablas LISTO, la prueba de conexión" in md and "gen_ingestas v6.12.1" in md)
 check("6k ESTADO completo: sin test/ ni 'nunca a prd'", "test/" not in md and "nunca a prd" not in md.lower())
 check("6l párrafo known_debt exacto", "Pruebas de calidad (artifacts): `structure` exige que `raw_schema` apunte a un JSON y la prueba lleva `na`. Mientras la prueba no tenga excepción propia, registrar en `ci/checks/known_debt.txt` la línea `file:co/data_source/zzz/all_tables/zzz_all_tables.yaml` (con ticket), en el mismo fin de línea del archivo." in tl, tl)
 check("6m known_debt en generada con copia no (BORRADOR) también", "ci/checks/known_debt.txt" in tb)
@@ -421,7 +421,7 @@ PERMITIDAS = {"checks_dominio", "resolver_dominio", "ddl_tipo", "escribir_fuente
               # v6.11 (G22 filtro, G24 dominio nuevo, prueba vigente, aviso de la lista)
               "=TABLAS", "=NUEVAS_CARGA", "escribir_dbt_vars", "=PRUEBA_SQL", "preparar_sistema", "_cambian",
               # v6.12 (G25 fuentes, respaldo de ediciones)
-              "fusionar_fuentes", "leer_ediciones"}
+              "fusionar_fuentes", "leer_ediciones", "index_v1"}
 check("8a solo cambian las zonas previstas", set(cambiadas) <= PERMITIDAS, set(cambiadas) - PERMITIDAS)
 check("8b solo se quita la tupla de PRUEBA_TAG/PRUEBA_RAMA", set(quitadas) <= {"=(PRUEBA_TAG, PRUEBA_RAMA)"}, quitadas)
 check("8c lo nuevo es lo previsto", set(nuevas) <= {"_hm", "primera_extraccion", "cron_prueba", "_prueba_en_copia", "=PRUEBA_MINUTOS_ANTES",

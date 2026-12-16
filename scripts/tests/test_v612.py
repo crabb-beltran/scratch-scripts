@@ -32,7 +32,7 @@ def repo_git(path):
     git(path, "init", "-q"); git(path, "config", "user.email", "t@t"); git(path, "config", "user.name", "t")
 
 
-check("V0 VERSION 6.12", g.VERSION == "6.12")
+check("V0 VERSION 6.12.1", g.VERSION == "6.12.1")
 
 # ------------------------------------------------------------------ G27 regex JDBC anclado
 with tempfile.TemporaryDirectory() as tmp:
@@ -183,6 +183,21 @@ with tempfile.TemporaryDirectory() as tmp:
             w.writerow([t_, "FECHA_CARGA", "Fecha", "Uso Interno", "Others"])
     _, msgs = g.leer_gobierno([p])
     check("G1 aviso de fila repetida", any("repetidas" in m and "T_B.FECHA_CARGA (2)" in m for m in msgs), msgs)
+
+# ------------------------------------------------------------------ G29 filtro de la consulta DL 1.0
+import json as _j
+with tempfile.TemporaryDirectory() as tmp:
+    c = Path(tmp) / "oracle/ods/usr/stg_x/cookiecutter.json"
+    c.parent.mkdir(parents=True)
+    c.write_text(_j.dumps({"table_name": "USR.STG_X", "oracle": {
+        "cols": "A,TO_CHAR(SYSDATE, 'YYYY-MM-DD') AS FECHA_CARGA",
+        "query": "SELECT A,TO_CHAR(SYSDATE, 'YYYY-MM-DD') AS FECHA_CARGA FROM USR.STG_X WHERE PERIODO = TO_CHAR(TRUNC(SYSDATE-20),'YYYYMM')"}}),
+        encoding="utf-8")
+    info = g.index_v1(tmp)["STG_X"][0]
+    check("W1 DL 1.0: se lee el WHERE", info["where"] == "PERIODO = TO_CHAR(TRUNC(SYSDATE-20),'YYYYMM')", info["where"])
+    check("W2 DL 1.0 sin WHERE", g.partes_sql("SELECT A FROM X")["where"] == "")
+src = (GEN / "gen_ingestas.py").read_text(encoding="utf-8")
+check("W3 prioridad: DL 2.0 desplegado y luego DL 1.0", src.index('filtro_dl2 = p2["where"]') < src.index('filtro_dl2, q2_origen = src1["where"], "DL 1.0"'))
 
 print(f"\n{sum(RES)} PASS / {len(RES) - sum(RES)} FAIL")
 sys.exit(0 if all(RES) else 1)

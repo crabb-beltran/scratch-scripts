@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.12", "v1", "dl2-gen"   # v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
+VERSION, GEN, MARCA = "6.12.1", "v1", "dl2-gen"   # v6.12.1: filtro DL 1.0 (G29) · v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -1116,6 +1116,7 @@ def index_v1(ingdfw):
             "carpeta": rel[1] if len(rel) > 2 else "",
             "cols": [col_alias(x)[0] for x in split_cols(src.get("cols"))],
             "exprs": {col_alias(x)[0].upper(): col_alias(x)[1] for x in split_cols(src.get("cols")) if col_alias(x)[1]},
+            "where": partes_sql(src.get("query"))["where"],          # v6.12.1 (G29): filtro de la consulta DL 1.0
             "tipos": [x.strip() for x in str(src.get("cols_data_type") or "").split(",") if x.strip()],
             "cifradas": [x.strip() for x in str(get(d, "encryption.encrypt_cols", "") or "").split(",")
                          if x.strip() and x.strip() != "--"],
@@ -1557,6 +1558,8 @@ def cmd_scan(a):
         if ex2:
             src1 = {**src1, "exprs": {**src1.get("exprs", {}), **ex2}}
         filtro_dl2 = p2["where"] if p2["where"] and FECHA_INFO not in p2["where"] else ""
+        if not filtro_dl2 and src1.get("where") and "{" not in src1["where"]:   # v6.12.1 (G29): sin ingesta DL 2.0, el de DL 1.0
+            filtro_dl2, q2_origen = src1["where"], "DL 1.0"
         auto = {
             "caso": caso, "sistema": sistema, "tabla": tabla,
             "raw_table": tabla,                                            # v6.8.1: raw_table = tabla
@@ -1612,7 +1615,7 @@ def cmd_scan(a):
         vs = []
         if not filled(r.get("filtro")) and filtro_dl2:
             row["filtro"] = filtro_dl2
-            vs.append(f"filtro=DL 2.0 ({q2_origen})")
+            vs.append(f"filtro={q2_origen}" if q2_origen == "DL 1.0" else f"filtro=DL 2.0 ({q2_origen})")
         if not filled(r.get("llave_unica")) and ddl_t.get("pk"):
             row["llave_unica"] = "|".join(ddl_t["pk"])
             vs.append("llave_unica=DDL")
