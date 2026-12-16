@@ -1,7 +1,9 @@
-# Reemplazar antes de correrlo: <fuente_raw> y <dominio> (solo en el mensaje de commit), <TICKET>, <rama-base>.
-# Requiere $M = ruta del repo de modelos y $F = ruta RELATIVA a $M del __sources.yml (ej. <dbt-proyecto>/models/std_<dominio>/__sources.yml;
-# la define el bloque anterior). Lista los nombres de fuente del YAML, luego hace `commit -a` (TODO lo trackeado y modificado) y
-# `push` de la rama actual, y corre los checks de CI. Si $F está vacío o mal, el primer comando falla y el resto corre igual.
-(cd "$M" && python -c "import yaml;d=yaml.safe_load(open('$F'));print([s['name'] for s in d['sources']])")
-git -C "$M" commit -qam "chore(models): <TICKET> conservar source <fuente_raw> en std_<dominio>" && git -C "$M" push -q
-(cd "$M" && python ci/checks/run_checks.py --base origin/<rama-base> 2>&1 | grep -E "^\[|^\s+x" | cut -c1-140)
+# Reemplazar antes de correrlo: <rama-feature>, <sis>, <prefijo> (prefijo común de las carpetas/tablas de ingesta, ej. el que
+# antecede al nombre de tabla), y en el `for` las tablas <tabla1> <tabla2> <tabla3>. Requiere $A = ruta del repo de artifacts.
+# Cambia la regex del archivo de entrada de `.*<sis>_<prefijo><T>.*\.csv$` a `.*_<sis>_<prefijo><T>_AAAA-MM-DD\.csv$` (fecha
+# obligatoria). EDITA IN-PLACE (sin .bak; git es el respaldo) y hace `pull` en la rama. Imprime las regex resultantes.
+git -C "$A" switch -q <rama-feature> && git -C "$A" pull -q
+for T in <tabla1> <tabla2> <tabla3>; do
+  sed -i "s#regex: '\.\*<sis>_<prefijo>${T}\.\*\\\\\.csv\$'#regex: '.*_<sis>_<prefijo>${T}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\\\.csv\$'#" "$A/co/data_source/<sis>/<prefijo>${T}/<sis>_<prefijo>${T}.yaml"
+done
+grep -n "regex:" "$A"/co/data_source/<sis>/<prefijo><tabla1>*/*.yaml
