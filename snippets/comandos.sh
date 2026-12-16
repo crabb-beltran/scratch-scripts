@@ -1,7 +1,7 @@
-# Reemplazar antes de correrlo: <sis>, <prefijo> (prefijo de las carpetas/tablas de ingesta) y en el `for` <tabla1> <tabla2> <tabla3>.
-# Requiere $A = ruta del repo de artifacts. DESTRUCTIVO: el `checkout --` DESCARTA todos los cambios sin commit de
-# co/data_source/<sis> (no solo las regex). Luego REEMPLAZA CUALQUIER línea `regex: ...` de cada YAML (no solo la de entrada)
-# por `.*_<sis>_<prefijo><T>_AAAA-MM-DD\.csv$`. Sin .bak. Imprime las regex resultantes.
-git -C "$A" checkout -- co/data_source/<sis>
-for T in <tabla1> <tabla2> <tabla3>; do sed -i "s|regex: .*|regex: '.*_<sis>_<prefijo>${T}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\\\.csv\$'|" "$A/co/data_source/<sis>/<prefijo>$T/<sis>_<prefijo>$T.yaml"; done
-grep -n "regex:" "$A"/co/data_source/<sis>/<prefijo><tabla1>*/*.yaml
+# Reemplazar antes de correrlo: <rama-fix> (ej. fix/DL2-<TICKET>-<sufijo>, rama nueva), <rama-base> (rama de la que parte),
+# <sha> (commit a traer, de la rama feature). Requiere $A = ruta del repo de artifacts. `fetch` primero; crea <rama-fix> desde
+# origin/<rama-base> SIN upstream (el primer push necesita `-u`), hace cherry-pick de <sha> y muestra el diffstat contra la base.
+# Si el cherry-pick da conflicto, el `&&` corta y queda en curso: `git -C "$A" cherry-pick --abort` o resolver y `--continue`.
+# `switch -c` falla si <rama-fix> ya existe. Un diffstat puede traer nombres reales: no pegarlo en el repo.
+git -C "$A" fetch -q && git -C "$A" switch -q -c <rama-fix> origin/<rama-base> --no-track
+git -C "$A" cherry-pick <sha> && git -C "$A" diff --stat origin/<rama-base>
