@@ -1,6 +1,7 @@
-# Reemplazar antes de correrlo: <VAR_NUEVA> (nombre que dejó el merge/gen), <VAR_VIEJA> (nombre a conservar de la rama
-# base), <TICKET>, <rama-base> (rama de la que se conserva). Requiere $M = ruta del repo de modelos.
-# ATENCIÓN: edita dbt_project.yml in-place, hace `commit -a` (TODO lo modificado y trackeado, no solo este archivo) y
-# `push` de la rama actual. Revisa `git -C "$M" status -s` y `diff` antes.
-sed -i 's/^\(\s*\)<VAR_NUEVA>:/\1<VAR_VIEJA>:/' "$M/dbt_project.yml"
-git -C "$M" commit -qam "chore(models): <TICKET> conservar <VAR_VIEJA> de <rama-base>" && git -C "$M" push -q
+# Reemplazar antes de correrlo: <VAR_DATASET_RAW> (variable dbt residual), <fuente_raw> (nombre de la source residual),
+# <dbt-proyecto> (carpeta del proyecto dbt), <TICKET>, <rama-base>. Requiere $M = ruta del repo de modelos.
+# ATENCIÓN: el `commit -a` incluye TODO lo trackeado y modificado, y `push` empuja la rama actual: corre primero el grep
+# y revisa `git -C "$M" status -s`. Los checks de CI pueden listar nombres reales: no pegarlos en el repo.
+grep -rn "<VAR_DATASET_RAW>\|source('<fuente_raw>'" "$M/<dbt-proyecto>" "$M/dbt_project.yml"
+git -C "$M" commit -qam "chore(models): <TICKET> retirar source <fuente_raw> residual" && git -C "$M" push -q
+(cd "$M" && python ci/checks/run_checks.py --base origin/<rama-base> 2>&1 | grep -E "^\[|^\s+x" | cut -c1-140)
