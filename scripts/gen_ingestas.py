@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.11", "v1", "dl2-gen"   # v6.11 (15-dic-2026): filtro/expresiones DL 2.0, dominio nuevo en dbt_project, prueba vigente, aviso lista
+VERSION, GEN, MARCA = "6.11.1", "v1", "dl2-gen"   # v6.11 (15-dic-2026): filtro/expresiones DL 2.0, dominio nuevo en dbt_project, prueba vigente, aviso lista
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -2552,7 +2552,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
         rep_t, usos_t = [], defaultdict(set)
         t["_ef"], t["_extra"], t["_pend"] = estrategia_efectiva(t, cols, maestra), [], []
         if t.get("_dom_nuevo"):                                         # v6.11: no bloquea; se agrega a dbt_project.yml
-            dominios_nuevos.add(t["dominio"])
+            t["_dom_nuevo_k"] = t["dominio"]
             t["_extra"].append(f"std_{t['dominio']} es dominio nuevo en data-models: out/models/dbt_project.yml trae models: "
                                f"std_{t['dominio']} (+schema: dbt crea el dataset) y la var STD_{t['dominio'].upper()}; "
                                "revisar el bloque en el git diff")
@@ -2622,6 +2622,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
                         "archivos": [fp.relative_to(out_root).as_posix() for fp, _ in files],
                         "usos": sorted(set(usos_t) - {PEND}),
                         "fuente": (t["dominio"], nombre_sis(t["sistema"]), t["raw_table"]) if nuevo_modelo else None,
+                        "dom_nuevo": t.get("_dom_nuevo_k", ""),
                         "carga": (t["_ef"], t.get("estrategia_sugerida", ""), t.get("ventana_dias") or "3"),
                         "extra": [f"extractor: {t['extractor']} · {fx}"] + estado_conn.get(key, {}).get("info", [])
                                  + t["_extra"]
@@ -2678,6 +2679,8 @@ def paso_render(a, maestra, propuestas, estado_conn):
         for e in ("dev", "prd"):
             if not d[e] and previo_dbt.get(e, {}).get(k):
                 d[e], d["origen"] = str(previo_dbt[e][k]), "valor manual (out/dbt_project.yml)"
+    # v6.11.1: solo los dominios nuevos de tablas sin pendientes (las BORRADOR no van a la rama de trabajo)
+    dominios_nuevos = {r["dom_nuevo"] for r in resumen if r.get("dom_nuevo") and not r["pend"]}
     notas_src += escribir_dbt_vars(a, out_root, dbt_nuevas, nom_sis, a.ren, dominios=sorted(dominios_nuevos))
     con_valor = lambda k, e: envs.get(e, {}).get(k) not in (None, "") or bool(propuestas[e].get(k, ("", ""))[0])
     dbt_vacias = {k for k, d in dbt_nuevas.items() if not (d["dev"] and d["prd"])}
@@ -3950,8 +3953,10 @@ def escribir_copia(a, maestra, out_root, resumen, prueba=None):
     arch = [x for r in listos for x in r["archivos"]]
     prueba_ok = bool(listos) and _prueba_en_copia(prueba)
     compartidos = [x for x in ("artifacts/co/variables.yaml", "models/dbt_project.yml") if (out_root / x).exists()]
-    compartidos += sorted(f.relative_to(out_root).as_posix()               # todo __sources.yml generado (nuevas tablas o renombre)
-                          for f in (out_root / "models").rglob("__sources.yml"))
+    doms_listos = {r["fuente"][0] for r in listos if r.get("fuente")}      # v6.11.1: dominios con alguna tabla LISTO
+    compartidos += sorted(f.relative_to(out_root).as_posix()               # __sources.yml de esos dominios (o renombre de sistema)
+                          for f in (out_root / "models").rglob("__sources.yml")
+                          if f.parent.name.removeprefix("std_") in doms_listos or _cambian())
     L = ["#!/usr/bin/env bash",
          f"# gen_ingestas v{VERSION} · {date.today().isoformat()} · {nombre_sis(maestra)}: copia a las ramas de trabajo SOLO las tablas LISTO",
          f"# ({len(listos)} de {len(resumen)}){' + la prueba de conexión (tabla base LISTO)' if prueba_ok else ''}. "
