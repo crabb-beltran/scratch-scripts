@@ -1,7 +1,7 @@
-# Reemplazar antes de correrlo: <rama-fix> (ej. fix/DL2-<TICKET>-<sufijo>, rama nueva), <rama-base> (rama de la que parte),
-# <sha> (commit a traer, de la rama feature). Requiere $A = ruta del repo de artifacts. `fetch` primero; crea <rama-fix> desde
-# origin/<rama-base> SIN upstream (el primer push necesita `-u`), hace cherry-pick de <sha> y muestra el diffstat contra la base.
-# Si el cherry-pick da conflicto, el `&&` corta y queda en curso: `git -C "$A" cherry-pick --abort` o resolver y `--continue`.
-# `switch -c` falla si <rama-fix> ya existe. Un diffstat puede traer nombres reales: no pegarlo en el repo.
-git -C "$A" fetch -q && git -C "$A" switch -q -c <rama-fix> origin/<rama-base> --no-track
-git -C "$A" cherry-pick <sha> && git -C "$A" diff --stat origin/<rama-base>
+# Reemplazar antes de correrlo: <rama-fix> (rama nueva), <rama-base>, <dbt-proyecto>, <dominio> (std_<dominio>), <sis>
+# (la fuente se llama raw_<sis>). Requiere $M = ruta del repo de modelos. `fetch`, crea <rama-fix> desde origin/<rama-base>
+# SIN upstream (el primer push necesita `-u`) y muestra desde la primera línea que contiene raw_<sis> hasta el final del
+# __sources.yml. Si no hay coincidencia, `sed -n` no imprime nada (no es error). La salida puede traer nombres reales:
+# no pegarla en el repo.
+git -C "$M" fetch -q && git -C "$M" switch -q -c <rama-fix> origin/<rama-base> --no-track
+sed -n "/raw_<sis>/,\$p" "$M/<dbt-proyecto>/models/std_<dominio>/__sources.yml"
