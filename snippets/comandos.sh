@@ -1,7 +1,7 @@
-# Reemplazar antes de correrlo: <rama-fix> (rama nueva), <rama-base>, <dbt-proyecto>, <dominio> (std_<dominio>), <sis>
-# (la fuente se llama raw_<sis>). Requiere $M = ruta del repo de modelos. `fetch`, crea <rama-fix> desde origin/<rama-base>
-# SIN upstream (el primer push necesita `-u`) y muestra desde la primera línea que contiene raw_<sis> hasta el final del
-# __sources.yml. Si no hay coincidencia, `sed -n` no imprime nada (no es error). La salida puede traer nombres reales:
-# no pegarla en el repo.
-git -C "$M" fetch -q && git -C "$M" switch -q -c <rama-fix> origin/<rama-base> --no-track
-sed -n "/raw_<sis>/,\$p" "$M/<dbt-proyecto>/models/std_<dominio>/__sources.yml"
+# Reemplazar antes de correrlo: <dbt-proyecto>, <dominio> (std_<dominio>), <sis> (fuente raw_<sis>), <patron_tabla>
+# (texto de las tablas a no encontrar), <rama-base>. Requiere $M = ruta del repo de modelos. Solo lee: cuenta líneas que
+# contienen raw_<sis> o <patron_tabla> (esperado 0 si ya se retiraron), lista los nombres de fuente del YAML (PyYAML) y corre
+# los checks de CI contra origin/<rama-base>. La salida puede traer nombres reales: no pegarla en el repo.
+grep -c "raw_<sis>\|<patron_tabla>" "$M/<dbt-proyecto>/models/std_<dominio>/__sources.yml"
+(cd "$M" && python -c "import yaml;d=yaml.safe_load(open('<dbt-proyecto>/models/std_<dominio>/__sources.yml'));print([s['name'] for s in d['sources']])")
+(cd "$M" && python ci/checks/run_checks.py --base origin/<rama-base> 2>&1 | grep -E "^\[|^\s+x" | cut -c1-140)
