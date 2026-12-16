@@ -24,7 +24,7 @@ def check(n, c, d=""):
     print(("PASS" if c else "FAIL"), n, "" if c else f"-> {d}")
 
 
-check("V0 VERSION 6.11.1", g.VERSION == "6.11.1")
+check("V0 VERSION 6.12", g.VERSION == "6.12")
 
 # ------------------------------------------------------------------ partes_sql
 Q = """SELECT

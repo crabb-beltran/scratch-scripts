@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.11.1", "v1", "dl2-gen"   # v6.11 (15-dic-2026): filtro/expresiones DL 2.0, dominio nuevo en dbt_project, prueba vigente, aviso lista
+VERSION, GEN, MARCA = "6.12", "v1", "dl2-gen"   # v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -183,7 +183,7 @@ def nombre_sis(sis):
     return SISTEMA_NOMBRE.get(sis, sis)
 
 def codigo_sis(x):
-    """Nombre DL 2.0 (admisiones) o código (admiprod) -> código de entrada. Otro valor se devuelve igual."""
+    """Nombre DL 2.0 (sz2) o código (sz) -> código de entrada. Otro valor se devuelve igual."""
     for c, n in _cambian().items():
         if str(x).lower() == n.lower():
             return c
@@ -194,7 +194,7 @@ def _caso(orig, nuevo):
 
 def renombrar(txt):
     """Cambia el código de sistema anterior por su nombre DL 2.0 en un texto (palabra completa: no toca letras ni dígitos
-    pegados; `_`, `-`, `.` y `/` sí delimitan). Conserva mayúsculas: ADMIPROD_X -> ADMISIONES_X. Idempotente."""
+    pegados; `_`, `-`, `.` y `/` sí delimitan). Conserva mayúsculas: SZ_X -> SZ2_X. Idempotente."""
     if not isinstance(txt, str):
         return txt
     for c, n in _cambian().items():
@@ -450,7 +450,7 @@ def flat_refs(doc, pre=""):
     return out
 
 def code(v):
-    """Etiqueta del Excel o código -> código de sistema (entrada). El nombre DL 2.0 (admisiones) también se acepta."""
+    """Etiqueta del Excel o código -> código de sistema (entrada). El nombre DL 2.0 (sz2) también se acepta."""
     v = (v or "").strip()
     if v in CATALOGO:
         return CATALOGO[v]
@@ -1016,6 +1016,90 @@ def consulta_dl2(artifacts, sis_dl2, tabla, hit=None):
             return str(q), origen
     return "", ""
 
+_LS = {}
+
+def modelos_rama(models, ref):
+    """v6.12: rutas .sql de <dbt>/models en <ref> (una vez por corrida)."""
+    k = (str(models), ref)
+    if k not in _LS:
+        _LS[k] = [x for x in _git_lista(models, "ls-tree", "-r", "-z", "--name-only", ref, "--", f"{DBT}/models")
+                  if x.endswith(".sql")]
+    return _LS[k]
+
+def git_texto(repo, ref, rel):
+    """v6.12: contenido de <ref>:<rel> sin checkout (None si no existe o no hay repo)."""
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{rel}"], capture_output=True)
+    except OSError:
+        return None
+    return r.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if r.returncode == 0 else None
+
+def git_blob(repo, ref, rel):
+    """v6.12: hash del blob <ref>:<rel> ('none' si no existe): base con la que se calculó una fusión para la rama dev."""
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", f"{ref}:{rel}"], capture_output=True)
+    except OSError:
+        return "none"
+    return r.stdout.decode().strip() if r.returncode == 0 else "none"
+
+def ingesta_desplegada(artifacts, rel):
+    """v6.12: YAML de la ingesta ya desplegada: rama de trabajo; si no, origin/<rama dev>; si no, origin/<rama prd>.
+    -> (texto, origen) o (None, '')."""
+    f = Path(artifacts) / rel
+    if f.exists():
+        return f.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n"), "rama de trabajo"
+    for rama in (ENV_DEV, ENV_PRD):
+        t = git_texto(artifacts, f"origin/{rama}", rel)
+        if t is not None:
+            return t, f"origin/{rama}"
+    return None, ""
+
+def hojas(doc, pre=""):
+    """v6.12: {ruta: valor} de todas las hojas del YAML; listas key/value como ruta#key; otras listas = una hoja."""
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            out.update(hojas(v, f"{pre}.{k}" if pre else str(k)))
+    elif isinstance(doc, list) and doc and all(isinstance(i, dict) and "key" in i and "value" in i for i in doc):
+        for i in doc:
+            out[f"{pre}#{i['key']}"] = i["value"]
+    else:
+        out[pre] = doc
+    return out
+
+# v6.12: ajustes de operación que se conservan del YAML desplegado aunque el generador proponga otro valor (tuning hecho a
+# mano en el repo). Lo demás (estructura, consulta, columnas, regex, dominio, modelos) lo decide el generador con sus insumos;
+# y toda hoja del desplegado que el generador no produce se conserva tal cual.
+CONSERVAR_DESPLEGADO = ("gcp.composer.extraction.", "gcp.composer.lnd_to_transformed.", "extractor.resources",
+                        "extractor.env#source.batch_size", "extractor.env#csv.encoding", "extractor.env#process_file",
+                        "extractor.env#source.fetch_size", "source.csv", "gcp.bigquery.raw.raw_skip_lines",
+                        "gcp.bigquery.raw.raw_write_disposition", "gcp.bigquery.raw.raw_create_disposition", "extractor.timeout")
+
+def conservar_desplegado(y, texto_dep):
+    """v6.12: aplica sobre el dict generado `y` los ajustes del YAML desplegado: rutas de CONSERVAR_DESPLEGADO con otro
+    valor y hojas que el generador no produce. Las rutas *.query_string, regex, raw_table, trf_steps, columns y llaves de
+    conexión nunca se toman del desplegado (las decide el generador). -> [rutas conservadas]"""
+    dep = load_refyaml(texto_dep) if texto_dep else {}
+    if not isinstance(dep, dict) or not dep:
+        return []
+    gen = hojas(y)
+    nunca = ("query_string", "gcp.gcs.ln.regex", "raw_table", "trf_steps", "extractor.columns", "source.address",
+             "extractor.host", "extractor.port", "extractor.sid", "datasource.username", "datasource.password",
+             "project_name")                              # retirado a propósito en versiones anteriores: no vuelve
+    cons = []
+    for ruta, v in hojas(dep).items():
+        if not ruta or any(n in ruta for n in nunca) or MARCA in ruta:
+            continue
+        if ruta not in gen:
+            base = ruta.split("#", 1)[0]
+            if "#" in ruta or get(y, base) is None or not isinstance(get(y, base), (dict, list)):
+                put_ref(y, ruta, v)
+                cons.append(ruta)
+        elif any(ruta == c or ruta.startswith(c) for c in CONSERVAR_DESPLEGADO) and gen[ruta] != v:
+            put_ref(y, ruta, v)
+            cons.append(ruta)
+    return cons
+
 def index_v1(ingdfw):
     idx = {}
     for c in sorted(Path(ingdfw).rglob("cookiecutter.json")):
@@ -1327,16 +1411,20 @@ def leer_gobierno(paths):
         if pos["tabla"] is None:
             msgs.append(f"{p.name}: falta la columna «Nombre Tabla»: se ignora")
             continue
-        n = 0
+        n, vistos = 0, Counter()
         for r in filas[h + 1:]:
             val = lambda k: " ".join(r[pos[k]].split()) if pos[k] is not None and pos[k] < len(r) else ""
             t, c = val("tabla"), val("columna")
             if not t or not c:
                 continue
+            vistos[(t.split(".")[-1].upper(), c.upper())] += 1
             out[(t.split(".")[-1].upper(), c.upper())] = {"policy": val("policy"), "clasificacion": val("clasificacion"),
                                                           "descripcion": val("descripcion"), "archivo": p.name}
             n += 1
         msgs.append(f"{p.name}: {n} columnas")
+        dup = sorted(f"{t}.{c} ({k})" for (t, c), k in vistos.items() if k > 1)
+        if dup:                                       # v6.12: fila repetida = otra tabla mal escrita (la que falta queda pendiente)
+            msgs.append(f"AVISO filas repetidas (revisar Nombre Tabla): {', '.join(dup)}")
     return out, msgs
 
 
@@ -2165,7 +2253,7 @@ def render_table(t, cols, a, out, ctx, rep, usos):
         "gcp.composer.extraction.scheduling": t["scheduling"], "gcp.composer.email_on_failure": ref(EMAIL_KEY),
         # cipher: una corrida por extracción, disparada por el _SUCCESS de la carpeta <fecha>_co_<name>_<fecha>/ (patrón SAT);
         # sin cuantificadores {n}: el deployer aplica str.format al YAML y los toma como índices. La fecha anclada evita que <tabla> capture <tabla>_c / <tabla>_cu. JDBC: un CSV por extracción.
-        "gcp.gcs.ln.regex": (f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/.*_SUCCESS$" if cipher else f".*{name}.*\\.csv$"),
+        "gcp.gcs.ln.regex": (f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/.*_SUCCESS$" if cipher else f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\.csv$"),   # v6.12 (G27): anclado (sin prefijo de país)
         "gcp.bigquery.raw.raw_table": t["raw_table"],
         "gcp.bigquery.trf_steps": pasos,
         "gcp.start_extraction_topic_id": ref(TOPICO[cipher][0]),
@@ -2215,6 +2303,10 @@ def render_table(t, cols, a, out, ctx, rep, usos):
     js["labels"] = {k: label_safe(v) for k, v in js["labels"].items()}   # BigQuery rechaza @, . y mayúsculas
     js["schema"] = [{"name": c["columna"], "type": "STRING", "description": c["descripcion"],
                      "policy_tag": f"<{c['policy_tag']}>"} for c in cols]
+    dep_txt, dep_origen = ingesta_desplegada(a.artifacts, f"co/data_source/{sis}/{tab}/{name}.yaml")
+    cons_dep = conservar_desplegado(y, dep_txt) if dep_txt else []      # v6.12: no pisar ajustes de la ingesta ya desplegada
+    if cons_dep:
+        extra.append(f"conservado de la ingesta desplegada ({dep_origen}): {', '.join(cons_dep)}")
     t["_yaml"] = y                                   # dict renderizado: base de la prueba de conexión (v6.6)
     ytxt = marca_txt(t, "#") + dump(y)
     jtxt = json.dumps(js, ensure_ascii=False, indent=2) + "\n"
@@ -2228,6 +2320,14 @@ def render_table(t, cols, a, out, ctx, rep, usos):
     if en_otra:
         extra.append("AVISO modelo existente en otra carpeta/dominio: " + ", ".join(x.relative_to(a.models).as_posix() for x in en_otra)
                      + f" (el generado va a {md.as_posix()} según la lista: retirar el anterior)")
+    t["_viejos_dev"] = []                          # v6.12 (G28): en la rama dev el modelo puede estar en otra carpeta (dominio anterior)
+    for rel_m in modelos_rama(a.models, f"origin/{ENV_DEV}"):
+        pm = Path(rel_m)
+        if pm.name == f"{m0}.sql" and pm.parent != md and not (Path(a.models) / pm.parent).exists():
+            t["_viejos_dev"].append(pm.parent.as_posix())
+    if t["_viejos_dev"]:
+        extra.append(f"AVISO modelo en {ENV_DEV} en otra carpeta/dominio: " + ", ".join(t["_viejos_dev"])
+                     + " (se retira en la rama -dev: viejos_mod_dev.txt y su tabla sale de ese __sources.yml en dev_merge/)")
     existente = next((x for x in Path(a.models).glob(f"{DBT}/models/**/{m0}.sql") if x not in en_otra), None)
     if cdc and existente and "row_hash" not in existente.read_text(encoding="utf-8", errors="replace"):
         rel_m = existente.relative_to(a.models).as_posix()
@@ -2529,9 +2629,9 @@ def paso_render(a, maestra, propuestas, estado_conn):
     for c in read_csv(R["columnas"]):
         por_tabla[c["tabla"]].append(c)
     out_root = R["out"]
-    editados, previo_vars, previo_dbt = leer_ediciones(out_root)   # antes de borrar out/
+    editados, previo_vars, previo_dbt = leer_ediciones(out_root, R["in"])   # antes de borrar out/ (v6.12: con respaldo en in/)
     gen_prev = llaves_generadas(out_root)               # v6.8 (G2): llaves que propuso el generador en la corrida anterior
-    for sub in ("artifacts", "models", "listo", "borrador", "prueba_conexion"):
+    for sub in ("artifacts", "models", "listo", "borrador", "prueba_conexion", "dev_merge"):
         shutil.rmtree(out_root / sub, ignore_errors=True)
     manifiesto, conservados = {}, []
     cipher_sis = False                                # v6.8: ¿alguna tabla del sistema es cipher?
@@ -2626,6 +2726,7 @@ def paso_render(a, maestra, propuestas, estado_conn):
                         "usos": sorted(set(usos_t) - {PEND}),
                         "fuente": (t["dominio"], nombre_sis(t["sistema"]), t["raw_table"]) if nuevo_modelo else None,
                         "dom_nuevo": t.get("_dom_nuevo_k", ""),
+                        "viejos_dev": t.get("_viejos_dev") or [],
                         "carga": (t["_ef"], t.get("estrategia_sugerida", ""), t.get("ventana_dias") or "3"),
                         "extra": [f"extractor: {t['extractor']} · {fx}"] + estado_conn.get(key, {}).get("info", [])
                                  + t["_extra"]
@@ -2709,8 +2810,10 @@ def paso_render(a, maestra, propuestas, estado_conn):
     if a.prueba.get("editado"):
         conservados.append(a.prueba["ruta"])
     escribir_copia(a, maestra, out_root, resumen, a.prueba)
+    notas_src += escribir_dev_merge(a, maestra, out_root, resumen)
     escribir_retiro(a, maestra, out_root, resumen)
     (out_root / ".generado.json").write_text(json.dumps(manifiesto, indent=0, sort_keys=True), encoding="utf-8")
+    respaldar_ediciones(out_root, R["in"], manifiesto, sorted(set(conservados)))
     escribir_estado(maestra, R, resumen, propuestas, envs, notas_src, pt_dbt, dbt_nuevas, sorted(set(conservados)), a.ren, a.prueba)
     return resumen
 
@@ -2718,10 +2821,34 @@ def paso_render(a, maestra, propuestas, estado_conn):
 sha = lambda txt: hashlib.sha256(txt.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
 
-def leer_ediciones(out_root):
+RESPALDO = ".ediciones"           # v6.12: out/<sis>/in/.ediciones/: copia de lo editado a mano en out/ (sobrevive a borrar out/)
+
+
+def respaldar_ediciones(out_root, dir_in, manifiesto, conservados):
+    """v6.12: guarda en in/.ediciones/ el manifiesto y una copia de cada archivo editado a mano en out/ (y de las copias
+    de variables.yaml y dbt_project.yml), para que borrar out/<sis>/out no pierda ajustes."""
+    if dir_in is None:
+        return
+    r = Path(dir_in) / RESPALDO
+    shutil.rmtree(r, ignore_errors=True)
+    r.mkdir(parents=True, exist_ok=True)
+    (r / ".generado.json").write_text(json.dumps(manifiesto, indent=0, sort_keys=True), encoding="utf-8")
+    for rel in list(conservados) + ["artifacts/co/variables.yaml", "models/dbt_project.yml"]:
+        f = out_root / rel
+        if f.is_file():
+            d = r / rel
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, d)
+
+
+def leer_ediciones(out_root, dir_in=None):
     """Antes de regenerar out/: archivos generados que el usuario editó (hash distinto al del manifiesto), y valores
-    escritos a mano en la copia de variables.yaml y dbt_project.yml. Así una corrida nueva no borra cambios."""
+    escritos a mano en la copia de variables.yaml y dbt_project.yml. Así una corrida nueva no borra cambios.
+    v6.12: si out/ ya no tiene el archivo (se borró), se toma la copia de in/.ediciones/."""
     man = out_root / ".generado.json"
+    resp = Path(dir_in) / RESPALDO if dir_in is not None else None
+    if not man.exists() and resp is not None and (resp / ".generado.json").exists():
+        man = resp / ".generado.json"
     try:
         previo = json.loads(man.read_text(encoding="utf-8")) if man.exists() else {}
     except json.JSONDecodeError:
@@ -2729,13 +2856,19 @@ def leer_ediciones(out_root):
     editados = {}
     for rel, h in previo.items():
         f = out_root / rel
+        if not f.exists() and resp is not None and (resp / rel).exists():
+            f = resp / rel
         if f.exists():
             txt = f.read_text(encoding="utf-8")
             if sha(txt) != h:                       # corrida anterior con el nombre viejo: ruta y contenido pasan al nombre DL 2.0
                 editados[renombrar(rel)] = renombrar(txt) if renombrar(rel) != rel else txt
     var = out_root / "artifacts/co/variables.yaml"
+    if not var.exists() and resp is not None:
+        var = resp / "artifacts/co/variables.yaml"
     previo_vars = envs_dl2(None, var) if var.exists() else {}
     dbt = out_root / "models/dbt_project.yml"
+    if not dbt.exists() and resp is not None:
+        dbt = resp / "models/dbt_project.yml"
     previo_dbt = {}
     if dbt.exists():
         v = load_yaml(dbt).get("vars") or {}
@@ -3127,7 +3260,7 @@ def renombrar_fuentes(texto, info=None):
     return out
 
 
-def fusionar_fuentes(texto, sis, tablas, plantilla="", info=None):
+def fusionar_fuentes(texto, sis, tablas, plantilla="", info=None, esquema=None):
     """Agrega tablas al source raw_<sis> de __sources.yml (texto; sis = nombre DL 2.0). Si el source anterior
     raw_<código> existe se renombra en sitio. Si el source no existe, clona el primer bloque del archivo (o de
     `plantilla`) cambiando el sistema. Devuelve (texto, nota)."""
@@ -3159,6 +3292,11 @@ def fusionar_fuentes(texto, sis, tablas, plantilla="", info=None):
     viejo = nom.removeprefix("raw_")
     blk = [re.sub(re.escape(viejo), sis, re.sub(re.escape(viejo.upper()), sis.upper(), l)) for l in base[i0:f0]]
     blk[0] = re.sub(r"(name:\s*)(['\"]?)(raw_[\w\-]+)\2\s*$", lambda m: f"{m.group(1)}'{m.group(3)}'", blk[0])
+    if esquema:                                       # v6.12 (G25): var y descripción del sistema, no las del bloque copiado
+        sch, desc = esquema
+        blk = [re.sub(r"^(\s*schema:\s*).*$", lambda m: m.group(1) + sch, l) if re.match(r"^\s*schema:", l) else
+               re.sub(r"^(\s*description:\s*).*$", lambda m: m.group(1) + desc, l) if re.match(r"^\s*description:", l) else l
+               for l in blk]
     ti = next((j for j, l in enumerate(blk) if re.match(r"^\s*tables:\s*$", l)), None)
     if ti is not None:
         tind = len(blk[ti]) - len(blk[ti].lstrip())
@@ -3171,7 +3309,100 @@ def fusionar_fuentes(texto, sis, tablas, plantilla="", info=None):
         lines[fin:fin] = [""] + blk                    # separado del source anterior
     else:
         lines = base[:i0] + blk
-    return "\n".join(lines) + "\n", f"source raw_{sis} creado copiando la estructura de {nom}: revisar dataset y database"
+    return "\n".join(lines) + "\n", (f"source raw_{sis} creado con la estructura de {nom} y el dataset {esquema[0]}" if esquema else
+                                      f"source raw_{sis} creado copiando la estructura de {nom}: revisar dataset y database")
+
+
+def esquema_fuente(a, sis):
+    """v6.12 (G25): (expresión schema, descripción) del source raw_<sis>: la del bloque raw_<sis> que ya exista en un
+    __sources.yml (rama de trabajo, luego origin/<rama dev>); si no, la var de dbt_project.yml cuyo valor es raw_<sis>; si no,
+    la convención mayoritaria de las vars de dataset raw (<SIS>_DATASET_RAW o <SIS>_RAW_DATASET)."""
+    desc = f"Dataset donde se encuentran las tablas rescatadas de {sis.upper()}."
+    textos = [f.read_text(encoding="utf-8", errors="replace") for f in sorted((Path(a.models) / f"{DBT}/models").glob("std_*/__sources.yml"))]
+    textos += [git_texto(a.models, f"origin/{ENV_DEV}", r) or "" for r in
+               _git_lista(a.models, "ls-tree", "-r", "-z", "--name-only", f"origin/{ENV_DEV}", "--", f"{DBT}/models")
+               if r.endswith("/__sources.yml")]
+    for t in textos:
+        ls = t.splitlines()
+        for i0, f0, nom in bloques_fuentes(ls):
+            if nom == f"raw_{sis}":
+                sch = next((l.split(":", 1)[1].strip() for l in ls[i0:f0] if re.match(r"^\s*schema:", l)), "")
+                d = next((l.split(":", 1)[1].strip() for l in ls[i0:f0] if re.match(r"^\s*description:", l)), "")
+                if sch:
+                    return sch, d or desc
+    try:
+        v = (yaml.safe_load((Path(a.models) / "dbt_project.yml").read_text(encoding="utf-8")) or {}).get("vars") or {}
+    except (OSError, yaml.YAMLError):
+        v = {}
+    planas = {k: x for k, x in v.items() if not isinstance(x, dict)}
+    k = next((k for k, x in planas.items() if str(x).strip("'\"") == f"raw_{sis}"), None)
+    if not k:
+        n1 = sum(1 for x in planas if str(x).endswith("_DATASET_RAW"))
+        n2 = sum(1 for x in planas if str(x).endswith("_RAW_DATASET"))
+        k = f"{sis.upper()}_RAW_DATASET" if n2 > n1 else f"{sis.upper()}_DATASET_RAW"
+    return "\"{{ var('%s') }}\"" % k, desc
+
+
+def quitar_tablas_fuente(texto, sis, tablas):
+    """v6.12 (G28): retira las tablas del source raw_<sis>; si el source queda sin tablas se retira el bloque. -> texto"""
+    ls = texto.splitlines()
+    bs = [b for b in bloques_fuentes(ls) if b[2] == f"raw_{sis}"]
+    if not bs:
+        return texto
+    i0, f0, _ = bs[0]
+    quita = {j for j in range(i0, f0) if (m := ITEM_FUENTE.match(ls[j])) and j != i0 and m.group(2) in set(tablas)}
+    resto = [j for j in range(i0, f0) if (m := ITEM_FUENTE.match(ls[j])) and j != i0 and j not in quita]
+    if resto:
+        ls = [l for j, l in enumerate(ls) if j not in quita]
+    else:
+        while i0 > 0 and not ls[i0 - 1].strip():
+            i0 -= 1
+        ls = ls[:i0] + ls[f0:]
+    return "\n".join(ls).rstrip("\n") + "\n"
+
+
+def escribir_dev_merge(a, maestra, out_root, resumen):
+    """v6.12 (G26/G28): resultado esperado en la rama -dev (base origin/<rama dev>) de los __sources.yml que tocan las tablas
+    LISTO: source raw_<sis> fusionado en dominios que ya existen en la rama dev con otros sistemas, y tablas retiradas del
+    __sources.yml del dominio anterior. Deja out/<sis>/out/dev_merge/models/... (con BASES: blob de la rama dev usado) y
+    viejos_mod_dev.txt (carpetas de modelos a retirar). flujo_ingesta.sh los aplica en el paso 7. -> notas"""
+    shutil.rmtree(out_root / "dev_merge", ignore_errors=True)
+    (out_root / "viejos_mod_dev.txt").unlink(missing_ok=True)
+    listos = [r for r in resumen if r["estado"] in LISTOS and r.get("fuente")]
+    if not listos:
+        return []
+    nuevos, viejos, carpetas = defaultdict(list), defaultdict(list), []
+    sis = listos[0]["fuente"][1]
+    for r in listos:
+        dom, _, raw = r["fuente"]
+        nuevos[dom].append(raw)
+        for c in r.get("viejos_dev") or []:
+            carpetas.append(c)
+            viejos[Path(c).parent.name.removeprefix("std_")].append(raw)
+    plantilla = next((f.read_text(encoding="utf-8") for f in sorted((Path(a.models) / f"{DBT}/models").glob("std_*/__sources.yml"))), "")
+    esq, notas, bases = esquema_fuente(a, sis), [], []
+    for dom in sorted(set(nuevos) | set(viejos)):
+        rel = f"{DBT}/models/std_{dom}/__sources.yml"
+        base = git_texto(a.models, f"origin/{ENV_DEV}", rel)
+        if base is None and dom not in viejos:
+            continue                                   # dominio sin __sources.yml en la rama dev: el merge no tiene conflicto
+        txt = base or ""
+        if dom in viejos:
+            txt = quitar_tablas_fuente(txt, sis, viejos[dom])
+        if dom in nuevos:
+            txt, _ = fusionar_fuentes(txt, sis, nuevos[dom], plantilla, None, esq)
+        if txt.strip() and txt.rstrip("\n") != (base or "").rstrip("\n"):
+            dst = out_root / "dev_merge/models" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(txt, encoding="utf-8", newline="\n")
+            bases.append(f"{git_blob(a.models, f'origin/{ENV_DEV}', rel)} {rel}")
+            notas.append(f"dev_merge: {rel} (base origin/{ENV_DEV}; aplicar en la rama -dev, no --theirs)")
+    if bases:
+        (out_root / "dev_merge/BASES").write_text("\n".join(bases) + "\n", encoding="utf-8", newline="\n")
+    if carpetas:
+        (out_root / "viejos_mod_dev.txt").write_text("\n".join(sorted(set(carpetas))) + "\n", encoding="utf-8", newline="\n")
+        notas.append(f"viejos_mod_dev.txt: {len(set(carpetas))} carpetas de modelos a retirar en la rama -dev")
+    return notas
 
 
 RUNTIME_VARS = {"information_date", "extraction_date", "source"}   # las envía el DAG en la ejecución
@@ -3561,7 +3792,7 @@ def escribir_fuentes(a, out_root, fuentes, info=None):
         rel = Path(f"{DBT}/models") / f"std_{dom}" / "__sources.yml"
         src = Path(a.models) / rel
         texto, eol = leer_texto(src, a.models) if src.exists() else ("", "\n")
-        txt, nota = fusionar_fuentes(texto, sis, tablas, plantilla, info)
+        txt, nota = fusionar_fuentes(texto, sis, tablas, plantilla, info, esquema_fuente(a, sis))
         if nota:
             notas.append(f"std_{dom}/__sources.yml: {nota}")
         if not txt.strip():
@@ -4226,7 +4457,7 @@ if __name__ == "__main__":
         print(f"  aviso: in/{LISTA.name} sin columna extractor (cipher | jdbc): se usa la variante existente o jdbc")
     for r in lista:
         grupos[code(r.get("sistema_origen", "")) or "sin_sistema"].append(r)
-    pedidos = [codigo_sis(norm(x)) for x in a.sistemas] or sorted(grupos)     # acepta el código (admiprod) o el nombre (admisiones)
+    pedidos = [codigo_sis(norm(x)) for x in a.sistemas] or sorted(grupos)     # acepta el código (sz) o el nombre (sz2)
     faltan = [s for s in pedidos if s not in grupos]
     if faltan:
         print(f"  sin tablas en in/{LISTA.name}: {', '.join(faltan)}")

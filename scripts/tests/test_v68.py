@@ -399,7 +399,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
 # ------------------------------------------------------------------ varios
-check("V1 VERSION 6.11.1", g.VERSION == "6.11.1")
+check("V1 VERSION 6.12", g.VERSION == "6.12")
 src = (GEN / "gen_ingestas.py").read_text(encoding="utf-8")
 check("V2 el generador ya no emite OCI_SECRET (solo la constante de reescritura y su docstring)",
       all("OCI_VIEJO" in l or "referencia vieja" in l for l in src.splitlines() if "OCI_SECRET" in l),
@@ -409,8 +409,8 @@ g.OUT = OUT0
 
 # v6.8.1: nombres = tabla de origen tal cual (sin quitar stg_ ni heredar carpeta existente)
 _row = lambda to, so: {"tabla_origen": to, "sistema_origen": so}
-_, _, _, _, s1, t1 = g.resolver(_row("ADMIPROD.ADB_PERSONA", "ADMIPROD"), {}, {}, [], {})
-check("N1 admiprod.adb_persona -> adb_persona", t1 == "adb_persona", t1)
+_, _, _, _, s1, t1 = g.resolver(_row("SZ.T_PERSONA", "SZ"), {}, {}, [], {})
+check("N1 sz.t_persona -> t_persona", t1 == "t_persona", t1)
 _, _, _, _, s2, t2 = g.resolver(_row("SX.stg_sql_tabla1", "SX"), {}, {}, [], {})
 check("N2 stg_sql_tabla1 conserva el prefijo", t2 == "stg_sql_tabla1" and s2 == "sx", (s2, t2))
 _hit = {"STG_SQL_TABLA1": {"sistema": "sx", "tabla": "tabla1", "raw_table": "tabla1", "dbt_models": ["sx_x_aggr"]}}

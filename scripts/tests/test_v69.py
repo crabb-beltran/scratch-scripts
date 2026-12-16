@@ -9,9 +9,9 @@ def check(n, c):
     ok, fail = (ok + 1, fail) if c else (ok, fail + 1)
     if not c: print("FAIL", n)
 src = inspect.getsource(g)
-check("R0 VERSION 6.11.1", g.VERSION == "6.11.1")
+check("R0 VERSION 6.12", g.VERSION == "6.12")
 check("R1 plantilla cipher usa _SUCCESS", '/.*_SUCCESS$" if cipher' in src)
-check("R2 JDBC sigue en csv", 'else f".*{name}.*\\\\.csv$"' in src)
+check("R2 JDBC sigue en csv (v6.12: anclado a _<tabla>_<fecha>)", 'else f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\\\.csv$"' in src)
 name = "sy_sttm_customer"
 rx = re.compile(f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/.*_SUCCESS$")
 check("R3 dispara con _SUCCESS propio", bool(rx.match("2026-12-03_co_sy_sttm_customer_2026-12-02/sy_SY.STTM_CUSTOMER_2026-12-03_SUCCESS")))

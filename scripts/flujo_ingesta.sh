@@ -16,7 +16,7 @@
 #
 # Cada paso pide confirmación antes de ejecutarse y se detiene si algo falla. Nunca hace force push.
 # No muestra valores de variables.yaml (solo nombres de llaves). Mandato: revisar la salida de cada paso antes de seguir.
-# 15-dic-2026 (v6.11): paso 4 copia SOLO tablas LISTO (siempre vía copiar_a_repos.sh); paso 7 exige la feature en origin.
+# 16-dic-2026 (v6.12): paso 7 aplica dev_merge/ y viejos_mod_dev.txt del generador. 15-dic (v6.11): paso 4 copia SOLO tablas LISTO (siempre vía copiar_a_repos.sh); paso 7 exige la feature en origin.
 set -euo pipefail
 
 SIS=${1:?sistema (código del generador)}; TICKET=${2:?ticket, ej. TICKET-123}; SUF=${3:?sufijo de rama, ej. ingesta-sistemax}
@@ -168,14 +168,29 @@ paso7() {
     git -C "$R" switch -q -c "$RAMA_DEV" origin/co-dev --no-track 2>/dev/null || git -C "$R" switch -q "$RAMA_DEV"
     git -C "$R" merge --no-ff --no-commit "origin/$RAMA" 2>&1 | grep -iE 'conflict|automatic|already' || true
     VIEJOS=$([ "$R" = "$A" ] && echo "${VIEJOS_ART:-}" || echo "${VIEJOS_MOD:-}")
+    # v6.12 (G28): el generador detecta los modelos que en co-dev están en otra carpeta (dominio anterior)
+    if [ "$R" = "$M" ] && [ -z "$VIEJOS" ] && [ -s "$OUT/viejos_mod_dev.txt" ]; then
+      VIEJOS=$(cat "$OUT/viejos_mod_dev.txt"); echo "VIEJOS_MOD desde viejos_mod_dev.txt:"; echo "$VIEJOS" | sed 's/^/  /'
+    fi
     for v in $VIEJOS; do [ -e "$R/$v" ] && git -C "$R" rm -rq -- "$v" && echo "retirado: $v"; done
+    # v6.12 (G26/G28): __sources.yml esperados en la rama -dev (base co-dev + raw_<sis>; tablas retiradas del dominio anterior)
+    if [ "$R" = "$M" ] && [ -f "$OUT/dev_merge/BASES" ]; then
+      while read -r blob rel; do
+        actual=$(git -C "$M" rev-parse -q --verify "origin/co-dev:$rel" 2>/dev/null || echo none)
+        if [ "$actual" != "$blob" ]; then
+          echo "AVISO $rel cambió en co-dev desde la generación: no se aplica (regenerar con el paso 2 y repetir el paso 7)"; continue
+        fi
+        cp "$OUT/dev_merge/models/$rel" "$M/$rel" && git -C "$M" add -- "$rel" && echo "dev_merge aplicado: $rel"
+      done < "$OUT/dev_merge/BASES"
+    fi
     echo "en conflicto:"; git -C "$R" diff --name-only --diff-filter=U
   done
   cat <<EOF
 
 Resolver a mano en VS Code (Accept Both y depurar):
   - co/variables.yaml: UN solo grupo # ${NOM^^} por bloque, valores de dev en co-dev
-  - dbt_project.yml / __sources.yml: vars y sources del sistema una sola vez (quitar las de VIEJOS_MOD del __sources.yml anterior)
+  - dbt_project.yml: vars del sistema una sola vez, conservando las de co-dev (no --theirs)
+  - __sources.yml: los que trae dev_merge/ ya quedaron resueltos; otro en conflicto: unir ambos lados (no --theirs)
   - known_debt.txt: conservar ambas líneas
 EOF
 }
