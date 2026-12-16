@@ -150,5 +150,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                     "subdominio": "sub"}])
     check("L3 sin diferencia no hay aviso", "AVISO" not in buf.getvalue() and g.AVISOS_LISTA["zzz"] == [], buf.getvalue())
 
+# ------------------------------------------------------------------ renombres solo del sistema en proceso (v6.11.1)
+g.SISTEMA_NOMBRE.clear(); g.SISTEMA_NOMBRE.update({"viejo": "nuevo", "zzz": "zzz"})
+g.SIS_ACTUAL[:] = ["zzz"]
+check("N1 procesando otro sistema no se renombra", g.renombrar("VIEJO_DATASET_RAW") == "VIEJO_DATASET_RAW" and g._cambian() == {})
+g.SIS_ACTUAL[:] = ["viejo"]
+check("N2 procesando el sistema renombrado sí", g.renombrar("VIEJO_DATASET_RAW") == "NUEVO_DATASET_RAW")
+g.SIS_ACTUAL[:] = []; g.SISTEMA_NOMBRE.clear()
+
 print(f"\n{sum(RES)} PASS / {len(RES) - sum(RES)} FAIL")
 sys.exit(0 if all(RES) else 1)

@@ -171,9 +171,12 @@ TEAM_REPORT = CLI["team_to_report"]        # label/campo team_to_report: configu
 # ----------------------------------------------------------------------------- nombre DL 2.0 del sistema (v6.5)
 RAMA_PRD_DL2, RAMA_DEV_DL2, PROTEGIDAS, DBT_DIR = ENV_PRD, ENV_DEV, tuple(CLI["ramas_protegidas"]), DBT
 
+SIS_ACTUAL = []          # v6.11.1: sistema en proceso; los renombres solo aplican a ese sistema
+
 def _cambian():
-    """{código: nombre} solo de los sistemas cuyo nombre DL 2.0 difiere del código."""
-    return {c: n for c, n in SISTEMA_NOMBRE.items() if c and n and c != n}
+    """{código: nombre} solo de los sistemas cuyo nombre DL 2.0 difiere del código. Mientras se procesa un sistema
+    (procesar), solo el de ese sistema: correr otro sistema no renombra llaves, vars ni sources ajenos."""
+    return {c: n for c, n in SISTEMA_NOMBRE.items() if c and n and c != n and (not SIS_ACTUAL or c == SIS_ACTUAL[0])}
 
 def nombre_sis(sis):
     """Código de sistema (entrada) -> nombre DL 2.0 (todo lo que se emite a out/<sis>/out/{artifacts,models})."""
@@ -4165,6 +4168,7 @@ def preparar_sistema(sis, filas_lista):
 
 def procesar(a, maestra):
     print(f"\n== {maestra} ==")
+    SIS_ACTUAL[:] = [maestra]
     R = rutas(maestra)
     a.tablas_pos, a.tablas, a.maestra = str(R["tablas"]), None, maestra
     cmd_scan(a)                                                   # 1. tablas, columnas, policy tags, estado_gobierno
