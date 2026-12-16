@@ -1,26 +1,24 @@
-# Reemplazar antes de correrlo: <sis>, <patron_origen> (texto del nombre de las tablas cuyas columnas ya tienen tag aprobado por
-# Gobierno: la fuente de tags) y <patron_tabla> (tablas a revisar). Ejecutar desde scripts/. REGENERA out/<sis>/ y luego crea
-# out/<sis>/in/revision_<patron_tabla>.csv (UTF-8 con BOM, `;`) con las columnas pendientes (incluir != no) y el tag final
-# propuesto = tag de Gobierno de la misma columna en las tablas origen, si no el sugerido (salvo PT_IU_OTHERS), si no el actual.
-# Es solo una ayuda de revisión: NO modifica <sis>_columnas.csv. Si no hay pendientes, falla con IndexError (out[0]).
-# El CSV y la salida traen nombres/columnas reales: no subirlos al repo.
-python gen_ingestas.py <sis> 2>&1 | grep -E "Gobierno \(|resultado:"
+# Reemplazar antes de correrlo: <sis>, <patron_tabla> (nombre del CSV de revisión), <regex_cols1..3> (regex sobre el nombre de
+# columna, en MAYÚSCULAS, aplicadas con re.match desde el inicio: ej. ^(COL_A|COL_B_\w+)$) y <tag1..3> (policy tag que les
+# corresponde), <col_carga> y <col_partition> (columnas calculadas -> PT_IU_OTHERS). Ejecutar desde scripts/.
+# EDITA IN-PLACE out/<sis>/in/revision_<patron_tabla>.csv (hace .bak antes): fija tag_final según la PRIMERA regla que coincida;
+# las columnas sin regla conservan su tag_final y se listan en 'sin regla'. Es solo ayuda de revisión: NO toca <sis>_columnas.csv.
+# Los .bak se pisan si lo corres dos veces (el segundo respaldo ya trae los cambios del primero). El CSV y la salida traen
+# nombres reales: no subirlos al repo.
+cp out/<sis>/in/revision_<patron_tabla>.csv out/<sis>/in/revision_<patron_tabla>.csv.bak
 python - <<'PY'
-import csv
-p='out/<sis>/in/<sis>_columnas.csv'
-r=list(csv.DictReader(open(p,encoding='utf-8-sig'),delimiter=';'))
-gob={x['columna']:x['policy_tag'] for x in r if '<patron_origen>' in x['tabla'] and x['estado_gobierno']=='aprobado' and x.get('responsable')=='Gobierno'}
-pend=[x for x in r if '<patron_tabla>' in x['tabla'] and x.get('incluir')!='no' and x['estado_gobierno']=='pendiente']
-out=[]
-for x in pend:
-    g=gob.get(x['columna'],'')
-    s=x.get('tag_sugerido','')
-    final=g or (s if s and s!='PT_IU_OTHERS' else x['policy_tag'])
-    out.append({'tabla':x['tabla'],'columna':x['columna'],'descripcion':x['descripcion'],'policy_tag':x['policy_tag'],
-                'tag_sugerido':s,'tag_gobierno_origen':g,'tag_final':final,'motivo':x['motivo'][:150]})
-w=csv.DictWriter(open('out/<sis>/in/revision_<patron_tabla>.csv','w',encoding='utf-8-sig',newline=''),fieldnames=list(out[0]),delimiter=';')
-w.writeheader(); w.writerows(out)
+import csv, re
 from collections import Counter
-print('con tag de Gobierno (origen):',sum(1 for o in out if o['tag_gobierno_origen']))
-print('tag_final:',dict(Counter(o['tag_final'] for o in out)))
+p='out/<sis>/in/revision_<patron_tabla>.csv'
+reglas=[(r'<regex_cols1>','<tag1>'),
+        (r'<regex_cols2>','<tag2>'),
+        (r'<regex_cols3>','<tag3>'),
+        (r'^(<col_carga>|<col_partition>)$','PT_IU_OTHERS')]
+r=list(csv.DictReader(open(p,encoding='utf-8-sig'),delimiter=';')); h=list(r[0]); sin=[]
+for x in r:
+    t=next((v for k,v in reglas if re.match(k,x['columna'].strip().upper())),None)
+    if t: x['tag_final']=t
+    else: sin.append(f"{x['tabla']}.{x['columna']}={x['tag_final']}")
+w=csv.DictWriter(open(p,'w',encoding='utf-8-sig',newline=''),fieldnames=h,delimiter=';'); w.writeheader(); w.writerows(r)
+print(Counter(x['tag_final'] for x in r)); print('sin regla:',sin or 'ninguna')
 PY
