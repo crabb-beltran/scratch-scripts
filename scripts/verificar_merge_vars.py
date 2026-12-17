@@ -4,6 +4,8 @@
 Uso (desde cualquier carpeta):
     python verificar_merge_vars.py models   <ruta repo data-models> [--base origin/co-prd]
     python verificar_merge_vars.py artifacts <ruta repo artifacts>  [--base origin/co-prd]
+    Opcional: --renombres <mapa.txt> (VIEJA=NUEVA por línea): las borradas que aparecen ahí con la nueva definida cuentan
+    como renombre esperado, no como error.
 
 Compara el archivo del árbol de trabajo contra la rama base y reporta, solo con NOMBRES de llaves (nunca valores):
   - llaves duplicadas dentro de un mismo bloque (YAML que GitHub acepta pero que pisa valores en silencio)
@@ -69,7 +71,8 @@ def bloques_art(d):
 
 
 def usados(raiz, modo):
-    pat = re.compile(r"var\(\s*['\"]([A-Za-z0-9_]+)") if modo == "models" else re.compile(r"\{([A-Z][A-Z0-9_]+)\}")
+    # var('X', <default>) no exige definición: solo cuentan las llamadas sin valor por defecto
+    pat = re.compile(r"var\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*\)") if modo == "models" else re.compile(r"\{([A-Z][A-Z0-9_]+)\}")
     dirs = ["models", "macros", "tests", "snapshots", "analyses", "seeds"] if modo == "models" else ["co"]
     u = set()
     for d in dirs:
@@ -92,16 +95,27 @@ def main():
     base_d, _ = cargar(git_show(repo, base, rel))
     bl = bloques_dbt if modo == "models" else bloques_art
     H, B = bl(head), bl(base_d)
+    ren = {}
+    if "--renombres" in sys.argv:
+        for l in Path(sys.argv[sys.argv.index("--renombres") + 1]).read_text(encoding="utf-8").splitlines():
+            l = l.split("#", 1)[0].strip()
+            if "=" in l:
+                a, b = (x.strip() for x in l.split("=", 1))
+                ren[a] = b
     malo = bool(dups)
     print(f"== {rel} vs {base}")
     print(f"duplicadas: {len(dups)}" + "".join(f"\n  {k} (líneas {a} y {b})" for k, a, b in dups))
     for blk in sorted(set(H) | set(B)):
         h, b = H.get(blk, {}), B.get(blk, {})
-        borr = sorted(set(b) - set(h))
+        borr = sorted(k for k in set(b) - set(h) if not (k in ren and ren[k] in h))
+        renom = sorted(k for k in set(b) - set(h) if k in ren and ren[k] in h)
         dist = sorted(k for k in set(h) & set(b) if str(h[k]) != str(b[k]))
         nuevas = sorted(set(h) - set(b))
         malo |= bool(borr)
         print(f"[{blk}] {len(h)} llaves · nuevas {len(nuevas)} · borradas {len(borr)} · valor distinto {len(dist)}")
+        for k in renom:
+            print(f"  renombrada: {k} -> {ren[k]}" + ("" if str(b[k]) == str(h[ren[k]]) else " (VALOR DISTINTO)"))
+            malo |= str(b[k]) != str(h[ren[k]])
         for t, xs in (("  BORRADA", borr), ("  valor distinto", dist)):
             for k in xs:
                 print(f"{t}: {k}")
