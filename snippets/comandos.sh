@@ -1,6 +1,4 @@
-# Reemplazar antes de correrlo: <rama-remota> (rama remota a olvidar localmente). Requiere $A y $M (rutas de los repos de artifacts y modelos).
-# Solo toca referencias LOCALES (refs/remotes): no borra nada en el remoto. `pack-refs --all --prune` compacta todas las refs.
-git -C "$A" update-ref -d refs/remotes/origin/<rama-remota>
-git -C "$A" pack-refs --all --prune
-git -C "$A" fetch --prune origin 2>&1 | tail -3
-git -C "$M" pack-refs --all --prune
+# Reemplazar antes de correrlo: <carpeta de repos>, <repo-artifacts> (ruta del repo) y <sis> (carpeta del sistema en data_source).
+A=<carpeta de repos>/<repo-artifacts>
+git -C "$A" diff --stat
+git -C "$A" diff -U0 -- co/data_source/<sis>/all_tables/ | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | head -30
