@@ -1,27 +1,29 @@
-# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el nombre del worktree) y <CLAVE> (prefijo Jira, en el commit). Requiere $REPOS; la parte 3 usa $W y $RAMA (definidos en el bloque anterior, misma sesión). Las líneas de guiones son separadores visuales.
-# Parte 1: cuenta líneas CRLF antes/después en los archivos del último commit. Parte 2: restaura CRLF donde el original lo tenía. Parte 3: commit + push a la rama del ticket.
-W="$REPOS/wt-<TICKET>-fix"; cd "$W"
-for f in $(git diff --name-only HEAD~1 HEAD); do echo "$(git show HEAD~1:"$f" | grep -c $'\r$') $(git show HEAD:"$f" | grep -c $'\r$') $f"; done
-
-
-
---------
-
-python - <<'PYEOF'
-import subprocess
-fs = subprocess.run(["git","diff","--name-only","HEAD~1","HEAD"],capture_output=True,text=True).stdout.split()
-for f in fs:
-    antes = subprocess.run(["git","show",f"HEAD~1:{f}"],capture_output=True).stdout
-    if b"\r\n" in antes:
-        t = open(f,"rb").read().replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
-        open(f,"wb").write(t); print("CRLF restaurado:", f)
+# Reemplazar antes de correrlo: <TICKET> (número del ticket) y <CLAVE> (prefijo Jira, en el commit). Correr desde el worktree fix del ticket (cwd = worktree); requiere $M. Las líneas de guiones son separadores visuales.
+# Parte 1: crea /tmp/eol.py y lista CRLF antes/ahora por archivo del último commit. Parte 2: modo fix (restaura CRLF si el original lo tenía y ahora no). Parte 3: commit + push a la rama del ticket.
+cat > /tmp/eol.py <<'PYEOF'
+import subprocess, sys
+fix = len(sys.argv) > 1 and sys.argv[1] == "fix"
+sh = lambda *a: subprocess.run(["git", *a], capture_output=True).stdout
+for f in sh("diff", "--name-only", "HEAD~1", "HEAD").decode().split():
+    antes, ahora = sh("show", f"HEAD~1:{f}"), open(f, "rb").read()
+    a, b = antes.count(b"\r\n"), ahora.count(b"\r\n")
+    print(f"{a:6} {b:6}  {f}")
+    if fix and a and not b:
+        open(f, "wb").write(ahora.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        print("        -> CRLF restaurado")
 PYEOF
+python /tmp/eol.py
+
+
+----
+
+python /tmp/eol.py fix
 git diff --stat HEAD~1
-cd - >/dev/null
 
 
------
+---
 
-git -C "$W" fetch -q origin && git -C "$W" merge-base --is-ancestor "origin/$RAMA" HEAD \
-  && git -C "$W" commit -qam "fix(models): <CLAVE>-<TICKET> restaurar fin de línea CRLF" \
-  && git -C "$W" push -q origin "HEAD:$RAMA" && git -C "$W" log --oneline -1
+B=$(git -C "$M" branch -r | grep -i <TICKET> | head -1 | xargs); RAMA=${B#origin/}
+git fetch -q origin && git merge-base --is-ancestor "origin/$RAMA" HEAD \
+  && git commit -qam "fix(models): <CLAVE>-<TICKET> restaurar fin de línea CRLF" \
+  && git push -q origin "HEAD:$RAMA" && git log --oneline -1
