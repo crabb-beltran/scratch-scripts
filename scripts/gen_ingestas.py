@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.12.2", "v1", "dl2-gen"   # v6.12.2: decisión del DE sobre sugerencia ambigua (G30) · v6.12.1: filtro DL 1.0 (G29) · v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
+VERSION, GEN, MARCA = "6.12.3", "v1", "dl2-gen"   # v6.12.3: --solo-prd (G31) · v6.12.2: decisión del DE sobre sugerencia ambigua (G30) · v6.12.1: filtro DL 1.0 (G29) · v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -2723,13 +2723,18 @@ def paso_render(a, maestra, propuestas, estado_conn):
             pend.append(f"valores de plantilla sin resolver: {', '.join(ph)} (no hay tabla hermana ni convención en el repo)")
         if any(PEND in txt for _, txt in files) and not pend:
             pend.append("quedan valores POR_CONFIRMAR en los archivos")
-        nuevo_modelo = bool(cols)          # v6.8.3: toda tabla con columnas declara su raw_table en __sources.yml (solo si falta)
+        # v6.12.3 (G31): --solo-prd deja fuera de la copia (y de __sources.yml, dbt_project.yml y variables.yaml) las tablas sin
+        # aval de Gobierno, para armar la rama del PR a producción sin arrastrar las que van en otra rama
+        fuera_prd = bool(getattr(a, "solo_prd", False)) and bool(cols) and not prd
+        if fuera_prd:
+            pend.append("fuera de --solo-prd: sin aval de Gobierno (va en otra rama; correr sin --solo-prd)")
+        nuevo_modelo = bool(cols) and not fuera_prd   # v6.8.3: toda tabla con columnas declara su raw_table en __sources.yml
         if nuevo_modelo:
             fuentes[(t["dominio"], nombre_sis(t["sistema"]))].append(t["raw_table"])
         for fp, txt in files:
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(txt, encoding="utf-8", newline="\n")
-        for k, v in usos_t.items():
+        for k, v in (usos_t.items() if not fuera_prd else ()):
             usos_tot[k] |= v
         resumen.append({"tabla": key, "nom": renombrar(key), "estado": "BORRADOR" if pend else ("LISTO PRD" if prd else "LISTO"),
                         "pend": pend, "prd": prd,
@@ -4441,6 +4446,8 @@ if __name__ == "__main__":
     p.add_argument("--audit", action="store_true", help="solo cuenta archivos con y sin marca en los repos")
     p.add_argument("--sin-prueba", action="store_true", dest="sin_prueba",
                    help="no genera la ingesta de prueba de conexión (por defecto se genera una por sistema)")
+    p.add_argument("--solo-prd", action="store_true", dest="solo_prd",
+                   help="copia solo las tablas LISTO PRD (aval de Gobierno): rama del PR a producción")
     p.add_argument("--catalogo")
     p.add_argument("--repos", help="carpeta que contiene los 3 repos")
     for k in ("artifacts", "models", "ingdfw"):

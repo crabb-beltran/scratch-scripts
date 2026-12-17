@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas de gen_ingestas v6.12.2 (G30): la decisión del equipo sobre una sugerencia ambigua del catálogo se conserva
+"""Pruebas de gen_ingestas v6.12.3 (G30): la decisión del equipo sobre una sugerencia ambigua del catálogo se conserva
 entre corridas, aunque coincida con la sugerencia. Todo ficticio. Uso: python3 tests/test_v6122.py (desde /home/claude/pub)."""
 import contextlib, csv, importlib.util, io, json, sys, tempfile
 from pathlib import Path
@@ -56,7 +56,7 @@ def editar(ind, cambios):
     g.write_csv(ind / "zzz_columnas.csv", filas, g.COLUMNAS)
 
 
-check("V0 VERSION 6.12.2", g.VERSION == "6.12.2")
+check("V0 VERSION 6.12.x", g.VERSION.startswith("6.12"))
 with tempfile.TemporaryDirectory() as tmp:
     a, ind = fixture(tmp, ["P_CUENTA", "CUENTA_FECHA", "FECHA_CUENTA", "CUENTA_FECHA_X"])
     t610.scan(a)
@@ -90,6 +90,48 @@ with tempfile.TemporaryDirectory() as tmp:
     editar(ind, {k1: {"policy_tag": "PT_XX_NO_EXISTE"}})
     t610.scan(a)
     check("H8 tag fuera del catálogo no cuenta como decisión", cols(ind)[k1]["estado_gobierno"] == "pendiente", cols(ind)[k1])
+
+# ------------------------------------------------------------------ G31 --solo-prd
+from collections import defaultdict
+spec68 = importlib.util.spec_from_file_location("t68", GEN / "tests/test_v68.py")
+t68 = importlib.util.module_from_spec(spec68)
+with contextlib.redirect_stdout(io.StringIO()):
+    try:
+        spec68.loader.exec_module(t68)
+    except SystemExit:
+        pass
+check("V1 VERSION 6.12.3", t68.g.VERSION == "6.12.3")
+for solo in (False, True):
+    with tempfile.TemporaryDirectory() as tmp:
+        a = t68.montar(tmp)
+        a.solo_prd = solo
+        (Path(tmp) / "acme-models/acme_dbt/models/std_cust/__sources.yml").write_text(
+            "version: 2\n\nsources:\n  - name: 'raw_zzz'\n    schema: \"{{ var('ZZZ_DATASET_RAW') }}\"\n    tables:\n      - name: 'otra'\n",
+            encoding="utf-8")
+        t68.g.OUT = Path(tmp) / "out"
+        R = t68.g.rutas("zzz")
+        R["in"].mkdir(parents=True, exist_ok=True)
+        R["out"].mkdir(parents=True, exist_ok=True)
+        t68.g.escribir_tablas(R["tablas"], [t68.fila("zzz", "tprd", llave="COL1"), t68.fila("zzz", "tdev", llave="COL1")])
+        t68.g.write_csv(R["columnas"], [{"tabla": f"zzz_{t}", "orden": "1", "columna": "COL1", "origen": "ddl", "incluir": "sí",
+                                         "tipo_std": "STRING", "descripcion": "d", "policy_tag": "PT_IU_OTHERS",
+                                         "estado_gobierno": e} for t, e in (("tprd", "aprobado"), ("tdev", "dev"))], t68.g.COLUMNAS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = t68.g.paso_render(a, "zzz", defaultdict(dict), {})
+        r = {x["tabla"]: x for x in res}
+        fuera = lambda k: any("fuera de --solo-prd" in p_ for p_ in r[k]["pend"])
+        srcs = " ".join(f.read_text(encoding="utf-8") for f in (R["out"] / "models").rglob("__sources.yml"))
+        cp = (R["out"] / "copiar_a_repos.sh").read_text(encoding="utf-8")
+        if solo:
+            check("S1 --solo-prd: la tabla sin aval queda fuera", fuera("zzz_tdev") and r["zzz_tdev"]["estado"] == "BORRADOR", r["zzz_tdev"]["pend"])
+            check("S2 --solo-prd: la tabla con aval no se marca", not fuera("zzz_tprd"), r["zzz_tprd"]["pend"])
+            check("S3 --solo-prd: __sources.yml sin la tabla sin aval", "tdev" not in srcs and "tprd" in srcs, srcs)
+            check("S4 --solo-prd: copiar_a_repos.sh no copia la tabla sin aval", "zzz_tdev" not in cp, cp)
+        else:
+            check("S5 sin --solo-prd: nada queda fuera", not fuera("zzz_tdev") and not fuera("zzz_tprd"))
+            check("S6 sin --solo-prd: __sources.yml con ambas", "tdev" in srcs and "tprd" in srcs, srcs)
+src = (GEN / "flujo_ingesta.sh") if (GEN / "flujo_ingesta.sh").exists() else (GEN / "flujo/flujo_ingesta.sh")
+check("S7 flujo pasa GEN_OPTS al generador", src.read_text(encoding="utf-8").count('gen_ingestas.py "$SIS" $GEN_OPTS') == 2)
 
 print(f"\n{sum(RES)} PASS / {len(RES) - sum(RES)} FAIL")
 sys.exit(0 if all(RES) else 1)

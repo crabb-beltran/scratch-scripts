@@ -21,6 +21,7 @@ set -euo pipefail
 
 SIS=${1:?sistema (código del generador)}; TICKET=${2:?ticket, ej. TICKET-123}; SUF=${3:?sufijo de rama, ej. ingesta-sistemax}
 DESDE=${4:-1}; NOM=${5:-$SIS}
+GEN_OPTS=${GEN_OPTS:-}   # v6.12.3: GEN_OPTS=--solo-prd -> solo tablas LISTO PRD (rama del PR a producción)
 SCRIPTS=${SCRIPTS:?definir SCRIPTS (ruta de scratch/scripts)}
 REPOS=${REPOS:?definir REPOS (carpeta que contiene los repos)}
 DBT=${DBT_PROYECTO:?definir DBT_PROYECTO (carpeta del proyecto dbt)}
@@ -73,8 +74,8 @@ paso1() {
 paso2() {
   titulo 2 "generador ($SIS)"
   echo "sha generador: $(sha256sum "$SCRIPTS/gen_ingestas.py" | cut -c1-16)"
-  pausa "correr python gen_ingestas.py $SIS" || return 0
-  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|migración|resultado:|AVISO lista maestra|^\s+\[" || true)
+  pausa "correr python gen_ingestas.py $SIS $GEN_OPTS" || return 0
+  (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" $GEN_OPTS 2>&1 | grep -E "Gobierno \(|migración|resultado:|AVISO lista maestra|^\s+\[" || true)
   estado
 }
 
@@ -93,7 +94,7 @@ EOF
   while :; do
     echo; read -r -p ">> [Enter = regenerar y ver estado · c = continuar al paso 4 · q = salir] " r
     case "$r" in q) exit 0;; c) return 0;; esac
-    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" 2>&1 | grep -E "Gobierno \(|resultado:|AVISO lista maestra" || true); estado
+    (cd "$SCRIPTS" && python gen_ingestas.py "$SIS" $GEN_OPTS 2>&1 | grep -E "Gobierno \(|resultado:|AVISO lista maestra" || true); estado
     echo "llaves en los YAML:"; grep -hoE '\{[A-Z0-9_]+(CREDENTIALS|OWNER_DB|_HOST)\}|\{JDBC_[A-Z0-9_]+\}|csv.encoding' \
       "$OUT"/artifacts/co/data_source/"$NOM"/*/*.yaml 2>/dev/null | sort | uniq -c || true
     contar

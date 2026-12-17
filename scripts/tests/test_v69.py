@@ -9,7 +9,7 @@ def check(n, c):
     ok, fail = (ok + 1, fail) if c else (ok, fail + 1)
     if not c: print("FAIL", n)
 src = inspect.getsource(g)
-check("R0 VERSION 6.12.2", g.VERSION == "6.12.2")
+check("R0 VERSION 6.12.3", g.VERSION == "6.12.3")
 check("R1 plantilla cipher usa _SUCCESS", '/.*_SUCCESS$" if cipher' in src)
 check("R2 JDBC sigue en csv (v6.12: anclado a _<tabla>_<fecha>)", 'else f".*_{name}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\\\\.csv$"' in src)
 name = "sy_sttm_customer"
