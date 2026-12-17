@@ -1,0 +1,21 @@
+Hola equipo, les cuento cómo quedó el PaP de Entidades · crédito consumo (<CLAVE>-<TICKET>):
+
+✅ Conflictos resueltos en dbt_project.yml y co/variables.yaml, partiendo de la versión de producción.
+✅ Los PR anteriores (#583 y #1165) se cerraron y sus ramas se eliminaron: el CI de co-prd no acepta merges dentro de la rama. Se recrearon desde co-prd con un solo commit, la misma autoría y el mismo contenido:
+• artifacts #603: todos los checks en verde, solo falta aprobación.
+• models #1188: rama OK; quedan 2 checks en rojo (abajo).
+
+Qué se incluyó en las variables:
+• Solo los datasets nuevos de la entidad, con paridad dev/prd.
+• Nombres con la convención <SISTEMA>_DATASET_RAW (PSE, BFA_CO_DWH_DES y DATALAKE_SRC), con sus referencias actualizadas.
+• ADMIPROD pasa a ADMISION.
+• Label env con target.name.
+
+Qué no se incluyó, según la convención acordada (las variables son solo para valores que cambian por ambiente): dominio, subdominio, data owner, steward, custodian, correo focal y tag resource. Van escritos en el modelo. Tampoco COSECHAS_DATASET_RAW ni DATAMART_RIESGO_PROD (sin uso).
+
+Pendiente de Entidades en #1188:
+1. Check structure: models_entities/entities y temporal_entities agregan un nivel de carpeta. La estructura esperada es models/<dominio>/<modelo>/ con .sql y schema.yml.
+2. Check dbt parse (prd): Compilation Error. Hay que revisar el log del paso; los apoyo si lo necesitan.
+3. Confirmar PASIVOS (artifacts, sin uso), ODS_COSECHAS_DATASET (la fuente oficial de cosechas es MREF) y los datasets cuyo valor es igual al nombre de la variable.
+
+Para adelante: si un PR a co-prd tiene conflictos, no hagan merge de co-prd sobre la feature. Recreen la rama desde co-prd con sus commits; con gusto apoyo en eso. Como el PR quedó en una rama nueva, los próximos cambios van sobre la rama -v2.
