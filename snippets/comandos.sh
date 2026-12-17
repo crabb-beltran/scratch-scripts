@@ -1,19 +1,27 @@
-# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el nombre del worktree), <CLAVE> (prefijo Jira, en el commit) y <dbt-proyecto> (carpeta del proyecto dbt). Requiere $M y $REPOS. La línea de guiones es un separador visual.
-# Parte 1: renombra variables en el worktree fix y valida. Parte 2: commit + push a la rama del ticket.
+# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el nombre del worktree) y <CLAVE> (prefijo Jira, en el commit). Requiere $REPOS; la parte 3 usa $W y $RAMA (definidos en el bloque anterior, misma sesión). Las líneas de guiones son separadores visuales.
+# Parte 1: cuenta líneas CRLF antes/después en los archivos del último commit. Parte 2: restaura CRLF donde el original lo tenía. Parte 3: commit + push a la rama del ticket.
 W="$REPOS/wt-<TICKET>-fix"; cd "$W"
-git grep -l -E "\b(RAW_PSE|RAW_BFA_CO_DWH_DES|DATALAKE_RAW_SRC)\b" -- <dbt-proyecto> | xargs sed -i -E \
-  's/\bRAW_PSE\b/PSE_DATASET_RAW/g; s/\bRAW_BFA_CO_DWH_DES\b/BFA_CO_DWH_DES_DATASET_RAW/g; s/\bDATALAKE_RAW_SRC\b/DATALAKE_SRC_DATASET_RAW/g'
-git grep -l "var('ENVIRONMENT')" -- <dbt-proyecto> | xargs sed -i "s/var('ENVIRONMENT')/target.name/g"
-sed -i -E '/^\s*DATAMART_RIESGO_PROD\s*:/d' dbt_project.yml
-git diff --stat
+for f in $(git diff --name-only HEAD~1 HEAD); do echo "$(git show HEAD~1:"$f" | grep -c $'\r$') $(git show HEAD:"$f" | grep -c $'\r$') $f"; done
+
+
+
+--------
+
+python - <<'PYEOF'
+import subprocess
+fs = subprocess.run(["git","diff","--name-only","HEAD~1","HEAD"],capture_output=True,text=True).stdout.split()
+for f in fs:
+    antes = subprocess.run(["git","show",f"HEAD~1:{f}"],capture_output=True).stdout
+    if b"\r\n" in antes:
+        t = open(f,"rb").read().replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
+        open(f,"wb").write(t); print("CRLF restaurado:", f)
+PYEOF
+git diff --stat HEAD~1
 cd - >/dev/null
-python verificar_merge_vars.py models "$W"
-(cd "$W" && python ci/checks/run_checks.py --base origin/co-prd 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140)
 
 
 -----
 
-B=$(git -C "$M" branch -r | grep -i <TICKET> | head -1 | xargs); RAMA=${B#origin/}
 git -C "$W" fetch -q origin && git -C "$W" merge-base --is-ancestor "origin/$RAMA" HEAD \
-  && git -C "$W" commit -qam "fix(models): <CLAVE>-<TICKET> alinear referencias a variables renombradas y label env" \
+  && git -C "$W" commit -qam "fix(models): <CLAVE>-<TICKET> restaurar fin de línea CRLF" \
   && git -C "$W" push -q origin "HEAD:$RAMA" && git -C "$W" log --oneline -1
