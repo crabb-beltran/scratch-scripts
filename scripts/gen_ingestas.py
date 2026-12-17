@@ -37,7 +37,7 @@ from datetime import date
 from pathlib import Path
 import yaml
 
-VERSION, GEN, MARCA = "6.12.1", "v1", "dl2-gen"   # v6.12.1: filtro DL 1.0 (G29) · v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
+VERSION, GEN, MARCA = "6.12.2", "v1", "dl2-gen"   # v6.12.2: decisión del DE sobre sugerencia ambigua (G30) · v6.12.1: filtro DL 1.0 (G29) · v6.12 (16-dic-2026): G25-G28, protección de lo desplegado y respaldo de ediciones en in/
 HERE = Path(__file__).resolve().parent
 IN, OUT = HERE / "in", HERE / "out"          # in: catálogos y lista · out/<sistema>/{in,out}
 LISTA = IN / "new_migration_tables_to_dl2.csv"
@@ -1693,11 +1693,20 @@ def cmd_scan(a):
             pt_old, sug_prev = (old.get("policy_tag") or "").strip(), (old.get("tag_sugerido") or "").strip()
             manual = (bool(pt_old) and pt_old.upper() != PEND and pt_old != sug_prev and not aprob) or \
                 bool(old.get("_migrado") and pt_old)     # tag editado a mano (o `aprobado` anterior del equipo)
+            # G30: sugerencia ambigua o escalada resuelta por el equipo (dev + tag válido + responsable/ticket/observaciones).
+            # El script nunca deja `dev` en una ambigua, así que esa combinación es una decisión humana: no se recalcula
+            # aunque el tag coincida con la sugerencia, y la fila no vuelve a pendiente.
+            decidido = (est_prev == "dev" and not aprob and not old.get("_migrado") and bool(pt_old)
+                        and any(old.get(k) for k in ("responsable", "ticket", "observaciones"))
+                        and normalizar_tag(pt_old, cat)[0] in cat["tags"] and ("ambiguo" in obs0 or "escalar" in obs0))
+            manual = manual or decidido
             actual = pt_old if aprob or old.get("_migrado") else (old.get("policy_tag") or str(prevj.get(c, {}).get("policy_tag", "")))
-            if not aprob and not old.get("_migrado") and (actual.strip().upper() == PEND or (sug_prev and actual == sug_prev)):
+            if not aprob and not old.get("_migrado") and not decidido and (actual.strip().upper() == PEND or (sug_prev and actual == sug_prev)):
                 # sugerencia previa del script (igual al catálogo): se recalcula; un tag cambiado a mano se conserva
                 actual = str(prevj.get(c, {}).get("policy_tag", ""))  # sugerencia previa del script: se recalcula
             obs = [obs0] if obs0 and obs0 != "sin coincidencia en catálogo" else []
+            if decidido:
+                obs = ["sugerencia no concluyente del catálogo resuelta por el equipo"]
             tag, nota = normalizar_tag(actual, cat) if actual else ("", "")
             if nota:
                 obs.append(nota)
@@ -1727,7 +1736,7 @@ def cmd_scan(a):
             if tags_env and tag != PEND and tag not in tags_env:
                 obs.append("sin llave en variables.yaml")
             incluir = (old.get("incluir") or "sí").strip().lower()
-            if origen.get(c) == NUEVA and incluir != "no" and not aprob:
+            if origen.get(c) == NUEVA and incluir != "no" and not aprob and not decidido:
                 obs.append("columna nueva (DL 1.0 no la extraía): confirmar inclusión y policy tag: escalar")
                 if not manual:
                     tag = PEND                                   # el catálogo queda como sugerencia

@@ -399,7 +399,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
 # ------------------------------------------------------------------ varios
-check("V1 VERSION 6.12.1", g.VERSION == "6.12.1")
+check("V1 VERSION 6.12.2", g.VERSION == "6.12.2")
 src = (GEN / "gen_ingestas.py").read_text(encoding="utf-8")
 check("V2 el generador ya no emite OCI_SECRET (solo la constante de reescritura y su docstring)",
       all("OCI_VIEJO" in l or "referencia vieja" in l for l in src.splitlines() if "OCI_SECRET" in l),

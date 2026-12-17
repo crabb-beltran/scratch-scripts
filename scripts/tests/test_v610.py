@@ -50,7 +50,7 @@ def gob_csv(path, filas, delim=","):
 
 
 # ------------------------------------------------------------------ estados
-check("E1 VERSION 6.12.1", g.VERSION == "6.12.1")
+check("E1 VERSION 6.12.2", g.VERSION == "6.12.2")
 check("E2 tres estados", g.ESTADOS_GOB == ("pendiente", "dev", "aprobado"), g.ESTADOS_GOB)
 check("E3 valores anteriores se convierten",
       [g.estado_gob(x) for x in ("sugerido", "en revisión", "En_Revision", "aprobado", "Aprobada", "DEV", "pendiente", "otro")]

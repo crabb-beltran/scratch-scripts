@@ -32,7 +32,7 @@ def repo_git(path):
     git(path, "init", "-q"); git(path, "config", "user.email", "t@t"); git(path, "config", "user.name", "t")
 
 
-check("V0 VERSION 6.12.1", g.VERSION == "6.12.1")
+check("V0 VERSION 6.12.x", g.VERSION.startswith("6.12"))
 
 # ------------------------------------------------------------------ G27 regex JDBC anclado
 with tempfile.TemporaryDirectory() as tmp:
