@@ -1,0 +1,24 @@
+## Resolución del conflicto con co-prd
+
+Se integró `co-prd` en la rama y se resolvieron los conflictos de `dbt_project.yml` (models) y `co/variables.yaml` (artifacts).
+Commits: artifacts `8490598` · models `f08d4b4`, `865c451`, `e217c22`.
+
+**Antes de seguir trabajando en la rama: `git pull`** (la rama avanzó con estos commits; evitar push forzado).
+
+### Qué se incluyó
+- Variables de datasets nuevas de la entidad (raw, std, stg, trf, entities y temporales), con paridad dev/prd.
+- Renombre a la convención `<SISTEMA>_DATASET_RAW`, con sus referencias actualizadas:
+  `RAW_PSE` → `PSE_DATASET_RAW` · `RAW_BFA_CO_DWH_DES` → `BFA_CO_DWH_DES_DATASET_RAW` · `DATALAKE_RAW_SRC` → `DATALAKE_SRC_DATASET_RAW`.
+- `ADMIPROD_DATASET_RAW` → `ADMISION_DATASET_RAW`.
+- Label `env`: `var('ENVIRONMENT')` → `target.name` (convención del repo).
+
+### Qué no se incluyó
+Según la convención acordada, las variables de dbt son solo para valores que cambian por ambiente; las constantes de gobierno van escritas en el modelo:
+`DM_DOMAIN_*`, `DM_SUBDOMAIN_*`, `DATA_OWNER_*`, `DATA_STEWARD_*`, `DATA_CUSTODIAN`, `TECH_FOCAL_MAIL`, `TAG_RESOURCE_*`, `DATA_PROJECT_ID`, `ENVIRONMENT`.
+Tampoco `COSECHAS_DATASET_RAW` ni `DATAMART_RIESGO_PROD` (sin uso). Ningún modelo de este PR depende de ellas.
+
+### Cambios solicitados
+1. **Check `structure` en falla:** `models_entities/entities` y `models_entities/temporal_entities` agregan un nivel de carpeta. La estructura esperada es `models/<dominio>/<modelo>/` con `.sql` y `schema.yml` (columnas, descripción y policy tags).
+2. **`PASIVOS` en `co/variables.yaml`** no la usa ninguna ingesta: confirmar o retirar.
+3. **`ODS_COSECHAS_DATASET`:** confirmar que el modelo que la usa debe ir a producción; la fuente oficial de cosechas en DL 2.0 es MREF.
+4. **Valores iguales al nombre de la variable** (`DATALAKE_SRC_DATASET_RAW`, `USR_STG_FLAT`, `USR_STG_DB2`): confirmar que son los datasets reales en producción.
