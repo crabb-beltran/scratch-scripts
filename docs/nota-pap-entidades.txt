@@ -1,21 +1,42 @@
-Hola equipo, les cuento cómo quedó el PaP de Entidades · crédito consumo (<CLAVE>-<TICKET>):
+Hola <nombre>, te comparto los pasos para que el PR #1188 (models) pase los checks. El de artifacts (#603) ya está en verde y solo espera aprobación.
 
-✅ Conflictos resueltos en dbt_project.yml y co/variables.yaml, partiendo de la versión de producción.
-✅ Los PR anteriores (#583 y #1165) se cerraron y sus ramas se eliminaron: el CI de co-prd no acepta merges dentro de la rama. Se recrearon desde co-prd con un solo commit, la misma autoría y el mismo contenido:
-• artifacts #603: todos los checks en verde, solo falta aprobación.
-• models #1188: rama OK; quedan 2 checks en rojo (abajo).
+**0. Trabajar sobre la rama nueva**
+Las ramas anteriores se cerraron. Desde tu repo local:
+```
+git fetch origin
+git switch -c <rama-feature> origin/<rama-feature>
+```
+Importante: no hagas merge de co-prd ni de co-dev sobre esta rama (el check 9 lo rechaza). Haz commits normales y `git push`, sin force.
 
-Qué se incluyó en las variables:
-• Solo los datasets nuevos de la entidad, con paridad dev/prd.
-• Nombres con la convención <SISTEMA>_DATASET_RAW (PSE, BFA_CO_DWH_DES y DATALAKE_SRC), con sus referencias actualizadas.
-• ADMIPROD pasa a ADMISION.
-• Label env con target.name.
+**1. Check 12 · structure**
+El estándar espera `models/<grupo>/<modelo>/` con el `.sql` y su `schema.yml` en esa carpeta. Hoy hay un nivel de más:
+`models_entities/entities/<entidad>/<modelo>/` y `models_entities/temporal_entities/<entidad>/<modelo>/`
+Propuesta (conserva la separación entre entidades y temporales):
+`models/entities/<modelo>/` y `models/temporal_entities/<modelo>/`
+• Mueve las carpetas con `git mv` (así se conserva el historial).
+• Ajusta el bloque `models:` de `dbt_project.yml` si tiene configuración (+schema, +materialized) por esas rutas.
+• Cada carpeta de modelo debe tener su `schema.yml` con columnas, descripción y policy tags (`{{ var('PT_...') }}`).
+• Revisa `docs/estandar-modelos.md` por si prefieres otra agrupación; lo importante es que no queden carpetas intermedias sin `.sql`.
 
-Qué no se incluyó, según la convención acordada (las variables son solo para valores que cambian por ambiente): dominio, subdominio, data owner, steward, custodian, correo focal y tag resource. Van escritos en el modelo. Tampoco COSECHAS_DATASET_RAW ni DATAMART_RIESGO_PROD (sin uso).
+**2. Check 11 · dbt parse (Compilation Error en prd)**
+En el log del paso 11 del job calidad (co-prd), busca la línea `Compilation Error in model …`: ahí dice qué modelo y qué referencia falla. Causas típicas:
+• `ref('x')` a un modelo que existe en pre-prd o dev pero no en co-prd ni en este PR.
+• `source('a','b')` que no está declarado en el `__sources.yml` de la rama.
+• `var('X')` que no está en `dbt_project.yml`. Ya revisamos que las de tus modelos estén definidas; las de gobierno van escritas en el modelo.
+• Jinja inválido.
+Si el modelo referenciado no va en este PaP, hay que incluirlo en el PR o quitar la dependencia.
 
-Pendiente de Entidades en #1188:
-1. Check structure: models_entities/entities y temporal_entities agregan un nivel de carpeta. La estructura esperada es models/<dominio>/<modelo>/ con .sql y schema.yml.
-2. Check dbt parse (prd): Compilation Error. Hay que revisar el log del paso; los apoyo si lo necesitan.
-3. Confirmar PASIVOS (artifacts, sin uso), ODS_COSECHAS_DATASET (la fuente oficial de cosechas es MREF) y los datasets cuyo valor es igual al nombre de la variable.
+**3. Validar antes de cada push**
+```
+git log --merges --oneline origin/co-prd..HEAD     # debe salir vacío
+git diff --stat origin/co-prd...HEAD               # solo tus archivos
+py -3.12 ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd
+```
+Si `git diff --stat` muestra un archivo completo cambiado, es el fin de línea (CRLF/LF): no hagas commit y restáuralo. En Git Bash usa `sed -b -i` si editas con sed.
 
-Para adelante: si un PR a co-prd tiene conflictos, no hagan merge de co-prd sobre la feature. Recreen la rama desde co-prd con sus commits; con gusto apoyo en eso. Como el PR quedó en una rama nueva, los próximos cambios van sobre la rama -v2.
+**4. Confirmaciones pendientes**
+• `PASIVOS` en `co/variables.yaml` no la usa ninguna ingesta: ¿la retiramos?
+• `ODS_COSECHAS_DATASET`: ¿el modelo que la usa debe ir a prd? La fuente oficial de cosechas en DL 2.0 es MREF.
+• `DATALAKE_SRC_DATASET_RAW`, `USR_STG_FLAT` y `USR_STG_DB2` tienen como valor el mismo nombre de la variable: ¿son los datasets reales en producción?
+
+Commits con el formato `fix(models): <CLAVE>-<TICKET> <descripción>`. Cualquier duda me escribes y lo revisamos juntos.
