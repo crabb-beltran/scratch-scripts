@@ -1,6 +1,8 @@
-# Reemplazar antes de correrlo: <TICKET> (número del ticket) y <CLAVE> (prefijo Jira), ambos en el mensaje del commit. Requiere $B, $W y $M del bloque anterior (misma sesión) y estar dentro del worktree parse del ticket.
-# Commit de known_debt.txt (y todo lo trackeado que haya cambiado) + push a la rama -v2, y quita el worktree parse.
-RAMA=${B#origin/}
-git commit -qam "chore(ci): <CLAVE>-<TICKET> registrar estructura de models_entities como deuda conocida" \
-  && git push -q origin "HEAD:$RAMA" && git log --oneline -1
-cd - >/dev/null && git -C "$M" worktree remove "$W" && git -C "$M" worktree prune
+# Reemplazar antes de correrlo: <rama-feature> (rama nueva completa, feature/DL2-<CLAVE>-<TICKET>-<sufijo>), <rama-base> (rama de la ingesta anterior, de la que se parte), <sis> (sistema origen), <CLAVE>-<TICKET> (clave completa del ticket nuevo) y <sufijo> (sufijo de la rama nueva). Requiere $A, $M y $SCRIPTS (más lo que pida flujo_ingesta.sh: $REPOS, $DIR_ARTIFACTS, $DIR_MODELS, $DBT_PROYECTO).
+# Parte 1: crea la rama nueva en artifacts y models desde la rama base (sin tracking). Parte 2: corre flujo_ingesta.sh con GEN_OPTS vacío (sin --solo-prd); el último argumento (2) es el valor que recibe el flujo tal como lo pegaste.
+F=<rama-feature>
+for R in "$A" "$M"; do
+  git -C "$R" fetch -q origin && git -C "$R" switch -q -c "$F" origin/<rama-base> --no-track \
+    && echo "$(basename "$R"): $(git -C "$R" status -sb | head -1)"
+done
+cd "$SCRIPTS" && GEN_OPTS= bash flujo_ingesta.sh <sis> <CLAVE>-<TICKET> <sufijo> 2
