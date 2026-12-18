@@ -1,29 +1,10 @@
-# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el grep y en los worktrees) y <CLAVE> (prefijo Jira, en el commit). Requiere $A, $M y $REPOS. Las líneas de guiones son separadores visuales.
-# Parte 1: por repo, crea la rama "<actual>-v2" desde la rama actual del ticket, aplastada (reset --soft a co-prd) en un worktree, y guarda la autoría del primer commit en $REPOS/.autor-<worktree>. Parte 2: commit con esa autoría y run_checks. Parte 3: push de las ramas -v2 y borra los archivos .autor-*.
-for R in "$A" "$M"; do
-  git -C "$R" fetch -q origin
-  B=$(git -C "$R" branch -r | grep -i <TICKET> | grep -v -- '-v2$' | head -1 | xargs); NEW="${B#origin/}-v2"
-  W="$REPOS/wt-<TICKET>-new-$(basename "$R" | sed 's/.*-//')"
-  AUTH=$(git -C "$R" log --reverse --format='%an <%ae>' origin/co-prd.."$B" | head -1)
-  echo "== $(basename "$R") · origen $B → $NEW · autoría: ${AUTH%% <*}"
-  git -C "$R" merge-base --is-ancestor origin/co-prd "$B" || { echo "ERROR: co-prd avanzó después del merge; avisar"; continue; }
-  git -C "$R" worktree add -q -b "$NEW" "$W" "$B" && git -C "$W" reset -q --soft origin/co-prd
-  git -C "$W" diff --quiet "$B" && echo "árbol igual a la rama actual: sí" || echo "árbol igual: NO"
-  echo "$AUTH" > "$W/../.autor-$(basename "$W")"
-  git -C "$W" diff --cached --stat origin/co-prd | tail -1
-done
-
-----
-
-for W in "$REPOS"/wt-<TICKET>-new-artifacts "$REPOS"/wt-<TICKET>-new-models; do
-  ALC=$( [ "${W##*-}" = artifacts ] && echo data_source || echo models ); AUTH=$(cat "$W/../.autor-$(basename "$W")")
-  git -C "$W" commit -qm "feat($ALC): <CLAVE>-<TICKET> agregar cargue inicial de crédito consumo de entidades" --author="$AUTH"
-  git -C "$W" log -1 --format='autor: %an · committer: %cn · %h %s'
-  (cd "$W" && python ci/checks/run_checks.py --base origin/co-prd 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140)
-done
-
----
-
-for W in "$REPOS"/wt-<TICKET>-new-artifacts "$REPOS"/wt-<TICKET>-new-models; do
-  git -C "$W" push -q -u origin HEAD && git -C "$W" log --oneline -1; rm -f "$W/../.autor-$(basename "$W")"
-done
+# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el grep de la rama y en el worktree) y <dbt-proyecto> (carpeta del proyecto dbt). Requiere $M y $REPOS.
+# Solo lectura salvo el worktree: crea wt-<TICKET>-parse (detached) desde la rama -v2 del ticket y revisa refs sin modelo, sources usados, macros no estándar y variables TAG_RESOURCE en dbt_project.yml.
+B=$(git -C "$M" branch -r | grep -- '<TICKET>.*-v2' | head -1 | xargs); W="$REPOS/wt-<TICKET>-parse"
+git -C "$M" fetch -q origin && git -C "$M" worktree add -q --detach "$W" "$B" && cd "$W"
+echo "== refs"; for r in $(git grep -ohE "ref\(\s*['\"][A-Za-z0-9_]+['\"]" -- <dbt-proyecto>/models/models_entities | sed -E "s/.*['\"]([A-Za-z0-9_]+)['\"]/\1/" | sort -u); do
+  git ls-files | grep -qE "/$r\.sql$" && echo "  ok    $r" || echo "  FALTA $r"; done
+echo "== sources"; git grep -ohE "source\(\s*['\"][A-Za-z0-9_]+['\"]\s*,\s*['\"][A-Za-z0-9_]+['\"]" -- <dbt-proyecto>/models/models_entities | sort -u
+echo "== macros no estándar"; git grep -ohE "\{\{\s*[a-z_]+\(" -- <dbt-proyecto>/models/models_entities | sed -E 's/\{\{\s*//' | sort -u | grep -vE '^(ref|source|var|config|is_incremental|this)\('
+echo "== TAG_RESOURCE en dbt_project (rama)"; grep -cE '^\s+TAG_RESOURCE_(PROJECT|TOPIC):' dbt_project.yml
+cd - >/dev/null
