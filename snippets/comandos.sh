@@ -1,25 +1,15 @@
-# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el nombre del worktree) y <dbt-proyecto> (carpeta del proyecto dbt; aparece 4 veces dentro del Python). Requiere $REPOS y el worktree wt-<TICKET>-parse del bloque anterior; PyYAML instalado.
-# Solo lectura: lista sources declarados en más de un archivo (dbt parse falla) y source('a','b') usados en models_entities que no están declarados (source o tabla).
-cd "$REPOS/wt-<TICKET>-parse" && python - <<'PYEOF'
-import re, glob, yaml, collections
-decl = collections.defaultdict(list)          # source -> [archivo]
-tablas = collections.defaultdict(set)         # source -> {tabla}
-for f in glob.glob("<dbt-proyecto>/models/**/*.yml", recursive=True):
-    try: d = yaml.safe_load(open(f, encoding="utf-8")) or {}
-    except Exception as e: print("YAML inválido:", f, type(e).__name__); continue
-    for s in d.get("sources") or []:
-        decl[s["name"]].append(f.replace("<dbt-proyecto>/models/", ""))
-        tablas[s["name"]] |= {t["name"] for t in s.get("tables") or []}
-print("== sources declarados en más de un archivo (dbt parse falla)")
-for s, fs in decl.items():
-    if len(fs) > 1: print(f"  {s}: {', '.join(fs)}")
-usados = set()
-for f in glob.glob("<dbt-proyecto>/models/models_entities/**/*.sql", recursive=True):
-    usados |= set(re.findall(r"source\(\s*['\"](\w+)['\"]\s*,\s*['\"](\w+)['\"]", open(f, encoding="utf-8").read()))
-print("== source() usados que no están declarados")
-for s, t in sorted(usados):
-    if s not in decl: print(f"  FALTA source {s}")
-    elif t not in tablas[s]: print(f"  FALTA tabla {s}.{t}")
-print("listo")
-PYEOF
+# Reemplazar antes de correrlo: <TICKET> (número del ticket; en el nombre del worktree, el grep de la rama y el commit), <CLAVE> (prefijo Jira, en el commit) y <ruta-scripts> (carpeta donde está verificar_merge_vars.py). Requiere $REPOS y $M; la parte 2 usa $B de un bloque anterior (si no está, lo busca). Las líneas de guiones son separadores visuales.
+# Parte 1: en el worktree parse, muestra el diff (esperado: solo líneas borradas en models_entities/__sources.yml), valida variables y corre run_checks. Parte 2: commit + push a la rama -v2 del ticket.
+cd "$REPOS/wt-<TICKET>-parse"
+git diff --stat                     # solo models_entities/__sources.yml, solo líneas borradas
+python <ruta-scripts>/verificar_merge_vars.py models .
+python ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd 2>&1 | grep -E '^\[|^\s+x' | cut -c1-140
+
+
+----
+
+RAMA=${B#origin/}; [ -n "$RAMA" ] || RAMA=$(git -C "$M" branch -r | grep -- '<TICKET>.*-v2' | head -1 | xargs | sed 's#origin/##')
+git fetch -q origin && git merge-base --is-ancestor "origin/$RAMA" HEAD \
+  && git commit -qam "fix(models): <CLAVE>-<TICKET> retirar source duplicado raw_flexcube_financial_asset" \
+  && git push -q origin "HEAD:$RAMA" && git log --oneline -1
 cd - >/dev/null
