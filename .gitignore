@@ -4,3 +4,12 @@ scripts/out/
 **/cliente.yaml
 **/trazabilidad_dl1.csv
 __pycache__/
+
+# Respaldos, credenciales y llaves locales (nunca versionar)
+*.bak
+.autor-*
+.env
+.env.*
+*.key
+*.pem
+*.b64
