@@ -1,16 +1,9 @@
-# Sin placeholders: se puede correr tal cual. Requiere $A y python (solo stdlib).
-# Solo lectura: en origin/co-prd y origin/co-dev lista las variables de co/variables.yaml cuyo nombre contiene CAPTACIONES, en cuántos bloques están definidas y en cuántos archivos de co/ se usan como {VARIABLE} (primeros 4).
-cd "$A" && python - <<'PYEOF'
-import re, subprocess
-g = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True).stdout
-for ref in ("origin/co-prd", "origin/co-dev"):
-    var = g("show", f"{ref}:co/variables.yaml")
-    keys = sorted({m.group(1) for m in re.finditer(r"^\s+([A-Z0-9_]*CAPTACIONES[A-Z0-9_]*)\s*:", var, re.M)})
-    print(f"== {ref}")
-    for k in keys:
-        n = len(re.findall(rf"^\s+{k}\s*:", var, re.M))           # bloques donde está definida
-        usos = [l.split(":")[1] for l in g("grep", "-l", f"{{{k}}}", ref, "--", "co").splitlines()
-                if not l.endswith("variables.yaml")]
-        print(f"  {k:40} definida {n}x · usada en {len(usos)} archivo(s)")
-        for u in usos[:4]: print(f"      {u}")
-PYEOF
+# Reemplazar antes de correrlo: <namespace> (namespace de Kubernetes). Requiere kubectl con acceso al cluster, base64 y python (solo stdlib).
+# Solo lectura: lee el secret gcr-json-key, decodifica el .dockerconfigjson e imprime por registro el host, el client_email de la service account y los primeros 8 caracteres del private_key_id. No imprime la llave privada ni la contraseña. La salida identifica al cliente: déjala en la terminal.
+kubectl -n <namespace> get secret gcr-json-key -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | python -c "
+import json, sys, base64
+for reg, a in json.load(sys.stdin)['auths'].items():
+    pwd = a.get('password') or base64.b64decode(a['auth']).decode().split(':', 1)[1]
+    k = json.loads(pwd)
+    print(reg.split('/')[0], '·', k.get('client_email'), '· key id', (k.get('private_key_id') or '')[:8] + '…')
+"
