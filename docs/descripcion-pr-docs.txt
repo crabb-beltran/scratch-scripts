@@ -1,0 +1,10 @@
+Contexto: la documentación no cubría el flujo de hotfix, la recreación de ramas, la operación de los pods ni los repos relacionados.
+
+Cambios:
+- operacion.md (nuevo): ejecución, pods, validación, diagnóstico, credenciales y repos relacionados.
+- estandar-diagramas.md (nuevo): paleta, íconos y plantillas Mermaid.
+- gitflow, estandar-ingesta, pruebas-calidad y README actualizados.
+- ADR 0006 (ramas sin merges) e índice de ADR.
+
+Validación: probado en co-dev (#609 y #610), checks y despliegue en verde. Solo cambian archivos .md.
+Reversa: git revert -m 1 del merge.

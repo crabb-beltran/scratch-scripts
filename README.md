@@ -20,6 +20,7 @@ Utilidades sueltas de soporte para el día a día.
 | `docs/resolucion-conflicto-co-prd.txt` | Texto (nota de PR) de la resolución del conflicto con `co-prd`: qué se incluyó, qué no y cambios solicitados. Subido tal cual. |
 | `docs/nota-pap-entidades.txt` | Texto (mensaje a una compañera) con los pasos para que el PR de models del PaP de Entidades pase los checks: rama nueva, check structure, dbt parse, validación antes de cada push y confirmaciones pendientes. Ticket, rama y nombre sustituidos por placeholders; el resto tal cual. |
 | `docs/operacion.md` | Operación de DL 2.0: repos, ejecución de una ingesta, validación, diagnóstico y credenciales, con 5 diagramas mermaid. Nombres de repos y ramas de Terraform sustituidos por placeholders; los enlaces a `gitflow.md` no resuelven aquí. |
+| `docs/descripcion-pr-docs.txt` | Descripción del PR de documentación hacia `co-prd` (contexto, cambios, validación y reversa). Va con el bloque de `snippets/comandos.sh`. |
 
 ```bash
 # desde la raíz del repo a verificar
