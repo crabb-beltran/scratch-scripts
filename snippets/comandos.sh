@@ -1,7 +1,14 @@
-# Reemplazar antes de correrlo: <rama-feature> (rama de docs hacia co-prd, docs/DL2-<CLAVE>-<TICKET>-<sufijo>). Correr en la raíz del repo, con el árbol limpio; requiere git >= 2.38.
-# Cambia a la rama, hace fetch, lista commits que co-prd tiene de más, simula el merge contra co-prd (sin tocar el árbol) y cuenta menciones de DMREFR en co-prd.
-git switch <rama-feature>
-git fetch -q
-git log --oneline HEAD..origin/co-prd
-git merge-tree --write-tree --name-only origin/co-prd HEAD
-git grep -c DMREFR origin/co-prd -- README.md Dockerfile main.py
+# Reemplazar antes de correrlo: <carpeta-scratch> (carpeta de trabajo) y <sis> (sigla del sistema; aparece en el find, la ruta y el nombre del CSV).
+# Solo lectura: lista los CSV de <sis>/in y resume <sis>_columnas.csv (filas, conteo por estado_gobierno, sin descripcion y encabezados). Delimitador ";".
+cd <carpeta-scratch>
+find . -path '*<sis>/in/*' -name '*.csv' -exec ls -l {} +
+py -3.15 - <<'PY'
+import csv, glob, collections
+for f in glob.glob('**/<sis>/in/<sis>_columnas.csv', recursive=True):
+    with open(f, encoding='utf-8-sig', newline='') as h:
+        filas = list(csv.DictReader(h, delimiter=';'))
+    print(f, '| filas:', len(filas))
+    print(collections.Counter(r.get('estado_gobierno') for r in filas))
+    print('sin descripcion:', sum(not (r.get('descripcion') or '').strip() for r in filas))
+    print('columnas del csv:', list(filas[0]) if filas else [])
+PY
