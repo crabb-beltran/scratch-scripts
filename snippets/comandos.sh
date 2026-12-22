@@ -1,10 +1,8 @@
-# Reemplazar antes de correrlo: <carpeta-repos> (carpeta que contiene los repos) y <repo-models> (carpeta del repo data-models). Correr en la rama de docs del repo.
-# EDITA README.md en el sitio: borra la sección "## Valid…DMREFR" hasta "## Estructura" y ajusta una frase. Luego cuenta menciones (DMREFR, nbsp), compara commits contra origin/co-prd en ambos sentidos y muestra el fin de línea de README.md y docs.
-cd <carpeta-repos>/<repo-models>
-sed -b -i '/^## Valid.*DMREFR/,/^## Estructura/{/^## Estructura/!d}' README.md
-sed -b -i 's/valida el costo con DMREFR y luego ejecuta/ejecuta/' README.md
-grep -c DMREFR README.md
-grep -c nbsp README.md docs/operacion.md
-git log --oneline origin/co-prd..HEAD
-git log --oneline HEAD..origin/co-prd
-git ls-files --eol README.md docs
+# Reemplazar antes de correrlo: <TICKET> (ticket del commit, <CLAVE>-<número>). Correr en la raíz del repo, en la rama de docs.
+# Stagea README.md y docs, cuenta archivos con CRLF, muestra el diff staged, hace COMMIT y muestra estado y los 2 últimos commits. No hace push.
+git add README.md docs
+git ls-files --eol README.md docs | grep -c crlf
+git diff --cached --stat
+git commit -m "docs(repo): <TICKET> actualizar documentación y agregar guía de operación"
+git status -s
+git log --oneline -2
