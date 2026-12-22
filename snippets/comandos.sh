@@ -1,8 +1,10 @@
-# Reemplazar antes de correrlo: <carpeta-repos> (carpeta que contiene los repos), <repo-models> (carpeta del repo data-models) y <rama-feature> (rama nueva, docs/DL2-<CLAVE>-<TICKET>-<sufijo>).
-# En data-models: estado, fetch, crea la rama desde origin/co-prd (sin tracking), muestra qué difiere en README.md y docs entre co-prd y co-dev y cuenta menciones de DMREFR en co-prd.
+# Reemplazar antes de correrlo: <carpeta-repos> (carpeta que contiene los repos) y <repo-models> (carpeta del repo data-models). Correr en la rama de docs del repo.
+# EDITA README.md en el sitio: borra la sección "## Valid…DMREFR" hasta "## Estructura" y ajusta una frase. Luego cuenta menciones (DMREFR, nbsp), compara commits contra origin/co-prd en ambos sentidos y muestra el fin de línea de README.md y docs.
 cd <carpeta-repos>/<repo-models>
-git status -s
-git fetch -q
-git switch -c <rama-feature> origin/co-prd --no-track
-git diff --stat origin/co-prd origin/co-dev -- README.md docs
-git grep -c DMREFR origin/co-prd -- README.md Dockerfile main.py
+sed -b -i '/^## Valid.*DMREFR/,/^## Estructura/{/^## Estructura/!d}' README.md
+sed -b -i 's/valida el costo con DMREFR y luego ejecuta/ejecuta/' README.md
+grep -c DMREFR README.md
+grep -c nbsp README.md docs/operacion.md
+git log --oneline origin/co-prd..HEAD
+git log --oneline HEAD..origin/co-prd
+git ls-files --eol README.md docs
