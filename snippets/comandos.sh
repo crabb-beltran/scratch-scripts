@@ -1,10 +1,11 @@
 # Reemplazar antes de correrlo: <sis> (sigla del sistema) y <rama-feature> (rama de ingesta, feature/DL2-<CLAVE>-<TICKET>-ingesta-<sis>). Antes definir A=<carpeta-repos>/<repo-artifacts>.
-# Lista cambios de co-prd en co/data_source/<sis> que la rama no tiene, crea la rama -v2 desde co-prd, TRAE la carpeta de la rama vieja (PISA/BORRA lo que difiera) y deja all_tables como en co-prd. Sin commit ni push.
+# OJO: la primera línea de git RENOMBRA la rama actual a <rama-feature>-v2.
+# Crea un worktree desacoplado de la rama vieja, pone known_debt, variables y all_tables como en co-prd, hace un commit de prueba y simula el merge contra co-prd. Deja el worktree creado.
 cd "$A"
-B=origin/<rama-feature>
-echo "== cambios de <sis> en co-prd que la rama no tiene"
-git log --oneline --no-merges $B..origin/co-prd -- co/data_source/<sis>
-git switch -c <rama-feature>-v2 origin/co-prd --no-track
-git restore --source=$B --staged --worktree co/data_source/<sis>
-git restore --source=origin/co-prd --staged --worktree co/data_source/<sis>/all_tables
-git status -s
+git branch -m <rama-feature>-v2
+git worktree add --detach ../wt-<sis> origin/<rama-feature>
+cd ../wt-<sis>
+git checkout origin/co-prd -- ci/checks/known_debt.txt co/variables.yaml co/data_source/<sis>/all_tables
+git commit -qm "prueba local"
+git merge-tree --write-tree --name-only origin/co-prd HEAD
+cd "$A"
