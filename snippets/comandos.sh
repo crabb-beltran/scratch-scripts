@@ -1,7 +1,8 @@
-# Reemplazar antes de correrlo: <rama-feature> (rama hacia co-prd, docs/DL2-<CLAVE>-<TICKET>-<sufijo>; aparece 2 veces). Correr dentro del repo, con la rama ya creada.
-# Cambia a la rama, lista merges sobre co-prd (debe salir vacío), muestra el diff del PR (solo deben salir archivos .md) y empuja. La descripción del PR está en docs/descripcion-pr-docs.txt.
-git switch <rama-feature>
+# Reemplazar antes de correrlo: <carpeta-repos> (carpeta que contiene los repos), <repo-models> (carpeta del repo data-models) y <rama-feature> (rama nueva, docs/DL2-<CLAVE>-<TICKET>-<sufijo>).
+# En data-models: estado, fetch, crea la rama desde origin/co-prd (sin tracking), muestra qué difiere en README.md y docs entre co-prd y co-dev y cuenta menciones de DMREFR en co-prd.
+cd <carpeta-repos>/<repo-models>
+git status -s
 git fetch -q
-git log --merges --oneline origin/co-prd..HEAD
-git diff --stat origin/co-prd...HEAD
-git push -u origin <rama-feature>
+git switch -c <rama-feature> origin/co-prd --no-track
+git diff --stat origin/co-prd origin/co-dev -- README.md docs
+git grep -c DMREFR origin/co-prd -- README.md Dockerfile main.py
