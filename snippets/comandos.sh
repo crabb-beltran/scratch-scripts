@@ -1,8 +1,5 @@
-# Reemplazar antes de correrlo: <TICKET> (ticket del commit, <CLAVE>-<número>). Correr en la raíz del repo, en la rama de docs.
-# Stagea README.md y docs, cuenta archivos con CRLF, muestra el diff staged, hace COMMIT y muestra estado y los 2 últimos commits. No hace push.
-git add README.md docs
-git ls-files --eol README.md docs | grep -c crlf
-git diff --cached --stat
-git commit -m "docs(repo): <TICKET> actualizar documentación y agregar guía de operación"
-git status -s
-git log --oneline -2
+# Correr en la raíz del repo, en la rama de docs ya commiteada. Requiere py launcher con Python 3.15 y git >= 2.38 (merge-tree --write-tree).
+# Corre los checks de CI (files, secrets, branch) contra origin/co-prd, hace fetch y simula el merge contra origin/co-dev sin tocar el árbol de trabajo.
+py -3.15 ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd --checks files,secrets,branch
+git fetch -q
+git merge-tree --write-tree --name-only origin/co-dev HEAD
