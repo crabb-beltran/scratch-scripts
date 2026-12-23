@@ -1,16 +1,11 @@
-# Reemplazar antes de correrlo: <carpeta-scratch> y <sis> (sigla del sistema: argumento del generador, rutas de out/, log y prefijo de tabla). Antes definir A y M con las rutas de los repos.
-# Corre el generador (ESCRIBE en out/<sis>) con log en ../respaldos, filtra el log, muestra estado de tablas y de columnas no aprobadas, y el git status de ambos repos.
+# Reemplazar antes de correrlo: <carpeta-scratch>, <sis> (sigla del sistema) y <dbt-proyecto>. Antes definir A y M con las rutas de los repos. Correr con la rama correcta en cada uno.
+# SOBRESCRIBE en los repos los JSON y schema.yml que YA existen con los generados en out/<sis>/out (sin dev_merge; los nuevos se omiten). Luego muestra status y tamaño del diff, con y sin CR. Sin commit.
 cd <carpeta-scratch>/scripts
-py -3.15 gen_ingestas.py <sis> > ../respaldos/<sis>_gen_20261223.log 2>&1; echo "salida: $?"
-grep -E 'Gobierno \(|migraci|resultado:|AVISO|repetidas|Traceback|Error' ../respaldos/<sis>_gen_20261223.log | cut -c1-220
-echo "== estado de las tablas"
-grep -oE '^\| <sis>_[^|]*\| (LISTO PRD|LISTO|BORRADOR|SIN FUENTE) \|' out/<sis>/out/ESTADO.md
-echo "== estado de las columnas"
-py -3.15 - <<'PY'
-import csv, collections
-f=list(csv.DictReader(open('out/<sis>/in/<sis>_columnas.csv',encoding='utf-8-sig',newline=''),delimiter=';'))
-print(collections.Counter((r['estado_gobierno'],r['responsable']) for r in f))
-for r in f:
-    if r['estado_gobierno']!='aprobado': print(' ',r['tabla'],r['columna'],r['policy_tag'],'|',(r['motivo'] or r['observaciones'])[:110])
-PY
-git -C "$A" status -s | head; git -C "$M" status -s | head
+n=0; while read -r f; do d="$A/co/data_source/<sis>/${f##*/co/data_source/<sis>/}"; [ -f "$d" ] && cp "$f" "$d" && n=$((n+1)); done < <(find out/<sis>/out -name dev_merge -prune -o -path '*/co/data_source/<sis>/*.json' -print); echo "json: $n"
+n=0; while read -r f; do d="$M/<dbt-proyecto>/models/${f##*/<dbt-proyecto>/models/}"; [ -f "$d" ] && cp "$f" "$d" && n=$((n+1)); done < <(find out/<sis>/out -name dev_merge -prune -o -path '*/<dbt-proyecto>/models/*/<sis>_*/schema.yml' -print); echo "schema: $n"
+for R in "$A" "$M"; do
+  echo "== $(basename "$R")"
+  git -C "$R" status -s | awk '{print $1}' | sort | uniq -c
+  git -C "$R" diff --shortstat
+  git -C "$R" diff --ignore-cr-at-eol --shortstat
+done
