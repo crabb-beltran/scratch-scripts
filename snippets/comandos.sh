@@ -1,10 +1,8 @@
-# Reemplazar antes de correrlo: <rama-fix> (rama nueva hacia co-dev, fix/DL2-<CLAVE>-<TICKET>-<sufijo>), <rama-feature> (rama de ingesta), <sha-models>, <sha-artifacts>, <sis> (sigla del sistema) y <dbt-proyecto>. Antes definir A y M.
-# En cada repo crea la rama desde origin/co-dev y hace cherry-pick -x. Luego muestra rama actual, estado, diff vs co-dev y diferencias con la rama de ingesta (lo que va a prd). No hace fetch ni push.
-N=<rama-fix>
-cd "$M" && git switch -c $N origin/co-dev --no-track && git cherry-pick -x <sha-models>
-cd "$A" && git switch -c $N origin/co-dev --no-track && git cherry-pick -x <sha-artifacts>
-B=origin/<rama-feature>
-for R in "$M" "$A"; do echo "== $(basename "$R")"; git -C "$R" branch --show-current; git -C "$R" status -s; git -C "$R" diff --stat origin/co-dev HEAD | tail -1; done
-echo "== diferencias con lo que va a prd"
-git -C "$M" diff --stat $B HEAD -- '<dbt-proyecto>/models/std_customer/<sis>_*'
-git -C "$A" diff --stat $B HEAD -- co/data_source/<sis> ':!co/data_source/<sis>/all_tables'
+# Reemplazar antes de correrlo: <rama-dev> (rama local hacia co-dev que se va a publicar, fix/DL2-<CLAVE>-<TICKET>-<sufijo>). Antes definir A y M con las rutas de los repos.
+# Debe ser la rama ACTUAL en ambos repos: los checks corren sobre lo que este en checkout y el push envia <rama-dev>. Corre los checks contra co-dev, hace PUSH solo si pasan, resume y borra los logs.
+N=<rama-dev>
+cd "$M" && py -3.15 ci/checks/run_checks.py --base origin/co-dev --base-ref co-dev --checks keys,parity,dup,render,syntax,files,secrets,labels,structure > ../chk_m.txt && git push -u origin $N
+grep -E '^\[FALLA|^Resultado' ../chk_m.txt
+cd "$A" && py -3.15 ci/checks/run_checks.py --base origin/co-dev --base-ref co-dev > ../chk_a.txt && git push -u origin $N
+grep -E '^\[FALLA|^Resultado' ../chk_a.txt
+rm ../chk_m.txt ../chk_a.txt
