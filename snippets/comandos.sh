@@ -1,12 +1,10 @@
-# Reemplazar antes de correrlo: <TICKET> (<CLAVE>-<número>) y <sis> (sigla del sistema, en los mensajes). Antes definir A y M con las rutas de los repos.
-# Hace COMMIT -a en ambos repos (todo lo modificado y trackeado), muestra estado, log y merge simulado contra co-prd, y corre los checks de CI de cada uno. No hace fetch ni push.
-git -C "$A" commit -qam "fix(data_source): <TICKET> aplicar descripciones y policy tags aprobados por Gobierno en <sis>"
-git -C "$M" commit -qam "fix(std_customer): <TICKET> aplicar descripciones y policy tags aprobados por Gobierno en <sis>"
-for R in "$A" "$M"; do
-  echo "== $(basename "$R")"
-  git -C "$R" status -s
-  git -C "$R" log --oneline -2
-  git -C "$R" merge-tree --write-tree --name-only origin/co-prd HEAD
-done
-cd "$A" && py -3.15 ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd | cut -c1-160
-cd "$M" && py -3.15 ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd --checks keys,parity,dup,render,syntax,files,secrets,branch,labels,structure | cut -c1-160
+# Reemplazar antes de correrlo: <sis> (sigla del sistema) y <rama-feature> (rama local de ingesta). Antes definir A y M con las rutas de los repos. Requiere el worktree wt-<sis>-m junto a data-models.
+# Hace fetch, simula el merge contra co-prd en ambos repos y, en el worktree desacoplado, FUSIONA la rama sobre origin/co-prd (merge de prueba, no publicar) y corre los checks sobre el resultado.
+git -C "$A" fetch -q; git -C "$M" fetch -q
+for R in "$A" "$M"; do git -C "$R" merge-tree --write-tree --name-only origin/co-prd HEAD; done
+cd "$M/../wt-<sis>-m"
+git checkout -q --detach origin/co-prd
+git merge -q --no-ff -m "prueba local" <rama-feature>
+git diff --stat origin/co-prd HEAD | tail -1
+py -3.15 ci/checks/run_checks.py --base origin/co-prd --base-ref co-prd --checks keys,parity,dup,render,syntax,files,secrets,labels,structure | cut -c1-160
+cd "$M"
